@@ -71,28 +71,27 @@ muestran lo acumulado mientras la TUI está abierta. Retención: 365 días (`ret
 o `~/.config/plexmon/plexmon.json` (`~/Library/Application Support/plexmon/` en macOS). Ver `contrib/plexmon.json.example`.
 Contiene credenciales: `chmod 600` (o `640` con el grupo del servicio).
 
-**Linux (systemd)**
+**Instalación con script.** Cada paquete de la release incluye `install-daemon.sh` y `uninstall-daemon.sh` de su sistema.
+Descomprima el paquete y ejecute, desde su carpeta:
 
 ```sh
-sudo install -m 755 plexmon /usr/local/bin/plexmon
-sudo useradd --system --no-create-home --shell /usr/sbin/nologin plexmon
-sudo install -d -m 750 -o root -g plexmon /etc/plexmon
-sudo install -m 640 -o root -g plexmon contrib/plexmon.json.example /etc/plexmon/plexmon.json   # editar token y credenciales
-sudo install -m 644 contrib/plexmon.service /etc/systemd/system/plexmon.service
-sudo systemctl daemon-reload && sudo systemctl enable --now plexmon
-journalctl -u plexmon -f
+./install-daemon.sh            # pregunta por Navidrome (opcional) y lo deja arrancado
+./install-daemon.sh --help     # opciones: --navidrome-url, --navidrome-user, -y, --no-start, --dry-run, --prefix
+./uninstall-daemon.sh          # quita el servicio; conserva configuración e historial (--purge los borra)
 ```
 
-**macOS (launchd, como agente del usuario)**
+- **Linux (systemd):** se re-ejecuta con `sudo`; crea el usuario `plexmon`, `/etc/plexmon/plexmon.json` (640, root:plexmon),
+  `/usr/local/bin/plexmon` y la unidad `plexmon.service`; el historial queda en `/var/lib/plexmon`. Si encuentra el token
+  de Plex del servidor local, ofrece copiarlo a la configuración (el servicio no corre como el usuario de Plex).
+- **macOS (launchd):** se ejecuta como su usuario (sin sudo salvo para copiar el binario a `/usr/local/bin`); crea
+  `~/Library/Application Support/plexmon/plexmon.json` (600) y el LaunchAgent `es.mgoreiro.plexmon`; el registro va a
+  `~/Library/Logs/plexmon.log`. El token de Plex se autodetecta.
+- Ninguno sobrescribe una configuración existente. Con `--dry-run` muestran lo que harían sin tocar nada.
+- Las contraseñas se piden en silencio o se pasan por `NAVIDROME_PASSWORD`, nunca como argumento.
 
-```sh
-sudo install -m 755 plexmon /usr/local/bin/plexmon
-mkdir -p ~/Library/LaunchAgents && cp contrib/es.mgoreiro.plexmon.plist ~/Library/LaunchAgents/
-launchctl load ~/Library/LaunchAgents/es.mgoreiro.plexmon.plist
-```
-
-Como agente del usuario puede autodetectar el token de Plex; como demonio del sistema (root) debe ponerse en la configuración.
-El historial queda en `~/Library/Application Support/plexmon/data`. Con `--data-dir` o `PLEXMON_DATA` se cambia la ruta.
+**Instalación manual** (alternativa): copie `contrib/plexmon.service` (Linux) o `contrib/es.mgoreiro.plexmon.plist` (macOS)
+a su sitio, cree `plexmon.json` a partir de `contrib/plexmon.json.example` (con permisos 600/640) y habilite el servicio.
+Como demonio del sistema en macOS (root) el token de Plex debe ir en la configuración. `--data-dir` o `PLEXMON_DATA` cambian la ruta del historial.
 
 ## Compilar
 
@@ -100,7 +99,7 @@ El historial queda en `~/Library/Application Support/plexmon/data`. Con `--data-
 ./build.sh          # o  .\build.ps1  en Windows
 ```
 
-Genera `dist/plexmon-{darwin,linux}-{arm64,amd64}`. Tests: `go test ./...`
+Genera `dist/plexmon-{darwin,linux}-{arm64,amd64}`; `python scripts/package.py vX.Y.Z` crea los `.tar.gz` de `release/`. Tests: `go test ./...`
 (`DUMP=1 go test -run TestRender -v` imprime la pantalla renderizada).
 
 ## Temas
