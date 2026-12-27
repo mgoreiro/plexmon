@@ -172,9 +172,10 @@ func resolvePalette(name string, ncolors int, overrides map[string]string) (pale
 // ---- Configuración de usuario (tema elegido y colores propios) ----
 
 type userCfg struct {
-	Theme  string            `json:"theme,omitempty"`
-	Window int               `json:"window_min,omitempty"`
-	Colors map[string]string `json:"colors,omitempty"`
+	Theme       string            `json:"theme,omitempty"`
+	Window      int               `json:"window_min,omitempty"`
+	NaviWarnOff bool              `json:"navidrome_warn_off,omitempty"`
+	Colors      map[string]string `json:"colors,omitempty"`
 }
 
 func cfgPath() string {

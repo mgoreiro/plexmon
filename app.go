@@ -54,51 +54,55 @@ var svcOrder = []string{"plex", "navidrome"}
 var svcLabel = map[string]string{"plex": "Plex", "navidrome": "Navidrome"}
 
 type App struct {
-	s        tcell.Screen
-	cfg      Config
-	W, H     int
-	wins     [nWins]*Win
-	focus    winID
-	zoom     bool
-	winIdx   int
-	trs      map[string]*Traffic
-	snaps    map[string]Snapshot
-	have     bool
-	peak     float64
-	view     string // all | plex | navidrome
-	navi     bool
-	hist     *History
-	sessions []Session
-	pokes    []chan struct{}
-	paused   bool
-	started  time.Time
-	first    map[string]time.Time
-	conns    []ConnInfo
-	byIP     map[string]string
-	menus    []menuDef
-	menuOpen bool
-	menuIdx  int
-	itemIdx  int
-	menuX    []int
-	dropR    rect
-	dlg      bool
-	dlgKind  int
-	dlgBtns  []hit
-	licTop   int
-	licW     int
-	licLines []string
-	quit     bool
-	prevBtn  tcell.ButtonMask
-	status   []hit
-	user     userCfg
-	theme    string
-	warns    []string
+	s          tcell.Screen
+	cfg        Config
+	W, H       int
+	wins       [nWins]*Win
+	focus      winID
+	zoom       bool
+	winIdx     int
+	trs        map[string]*Traffic
+	snaps      map[string]Snapshot
+	have       bool
+	peak       float64
+	view       string // all | plex | navidrome
+	navi       bool
+	hist       *History
+	sessions   []Session
+	pollers    map[string]*poller
+	snapCh     chan Snapshot
+	form       *naviForm
+	flash      string
+	flashUntil time.Time
+	paused     bool
+	started    time.Time
+	first      map[string]time.Time
+	conns      []ConnInfo
+	byIP       map[string]string
+	menus      []menuDef
+	menuOpen   bool
+	menuIdx    int
+	itemIdx    int
+	menuX      []int
+	dropR      rect
+	dlg        bool
+	dlgKind    int
+	dlgBtns    []hit
+	licTop     int
+	licW       int
+	licLines   []string
+	quit       bool
+	prevBtn    tcell.ButtonMask
+	status     []hit
+	user       userCfg
+	theme      string
+	warns      []string
 }
 
 func newApp(s tcell.Screen, cfg Config) *App {
 	a := &App{s: s, cfg: cfg, started: time.Now(),
 		trs: map[string]*Traffic{"plex": NewTraffic(), "navidrome": NewTraffic()}, snaps: map[string]Snapshot{},
-		first: map[string]time.Time{}, byIP: map[string]string{}, focus: wSessions, view: "all",
+		pollers: map[string]*poller{}, first: map[string]time.Time{}, byIP: map[string]string{}, focus: wSessions, view: "all",
 		navi: cfg.NaviURL != "" || cfg.Demo, hist: NewHistory(dataDirFor(cfg.DataDir, false))}
 	titles := [nWins]string{"Servidor", "Sesiones activas", "Tráfico", "Conexiones TCP"}
 	for i := range a.wins {
@@ -108,6 +112,7 @@ func newApp(s tcell.Screen, cfg Config) *App {
 		{"~A~rchivo", []menuItem{
 			{label: "~P~ausar / continuar", key: "F2", act: a.togglePause},
 			{label: "~R~efrescar ahora", key: "F3", act: a.refresh},
+			{label: "~N~avidrome...", key: "F9", act: a.openNaviForm},
 			{sep: true},
 			{label: "~S~alir", key: "Alt-X", act: func() { a.quit = true }},
 		}},
@@ -195,11 +200,76 @@ func (a *App) nextTheme() {
 
 func (a *App) togglePause() { a.paused = !a.paused }
 func (a *App) refresh() {
-	for _, p := range a.pokes {
+	for _, p := range a.pollers {
 		select {
-		case p <- struct{}{}:
+		case p.poke <- struct{}{}:
 		default:
 		}
+	}
+}
+
+// poller: un sondeo en marcha que se puede parar (al reconfigurar el servicio).
+type poller struct{ stop, poke chan struct{} }
+
+func svcOf(src Source) string {
+	switch src.(type) {
+	case *NavidromeSource, *DemoNavidrome:
+		return "navidrome"
+	}
+	return "plex"
+}
+
+func (a *App) startPoller(src Source) {
+	if a.snapCh == nil {
+		return
+	}
+	svc := svcOf(src)
+	a.stopPoller(svc)
+	p := &poller{stop: make(chan struct{}), poke: make(chan struct{}, 1)}
+	a.pollers[svc] = p
+	go runPoller(src, a.cfg.Interval, a.snapCh, p.poke, p.stop)
+}
+
+func (a *App) stopPoller(svc string) {
+	if p, ok := a.pollers[svc]; ok {
+		close(p.stop)
+		delete(a.pollers, svc)
+	}
+}
+
+// applyNavidrome aplica en caliente una nueva configuración de Navidrome.
+func (a *App) applyNavidrome(url, user, pass string) {
+	a.cfg.NaviURL, a.cfg.NaviUser, a.cfg.NaviPass = url, user, pass
+	a.stopPoller("navidrome")
+	a.navi = url != "" || a.cfg.Demo
+	if url == "" && !a.cfg.Demo {
+		delete(a.snaps, "navidrome")
+		a.trs["navidrome"] = NewTraffic()
+		a.view = "all"
+	} else if a.snapCh != nil {
+		a.startPoller(NewNavidromeSource(url, user, pass))
+	}
+	a.rebuildGraphMenu()
+	a.rebuild()
+}
+
+// naviIssue describe un problema de configuración de Navidrome ("" si no hay ninguno).
+func (a *App) naviIssue() string {
+	switch {
+	case a.cfg.Demo:
+		return ""
+	case a.cfg.NaviURL == "":
+		return "no"
+	case a.cfg.NaviUser == "" || a.cfg.NaviPass == "":
+		return "creds"
+	}
+	return ""
+}
+
+// startupChecks avisa al arrancar si Navidrome no está (bien) configurado.
+func (a *App) startupChecks() {
+	if iss := a.naviIssue(); iss != "" && !a.user.NaviWarnOff {
+		a.openDlg(dlgNaviWarn)
 	}
 }
 func (a *App) nextWin(d int) { a.focus = winID((int(a.focus) + d + int(nWins)) % int(nWins)) }
@@ -337,6 +407,9 @@ func (a *App) apply(sn Snapshot) {
 	if sn.Svc == "" {
 		sn.Svc = "plex"
 	}
+	if sn.Svc == "navidrome" && !a.navi {
+		return // snapshot rezagado de un sondeo ya parado
+	}
 	a.snaps[sn.Svc], a.have = sn, true
 	tr := a.trs[sn.Svc]
 	if tr == nil {
@@ -344,7 +417,11 @@ func (a *App) apply(sn Snapshot) {
 		a.trs[sn.Svc] = tr
 	}
 	tr.ingest(sn)
+	a.rebuild()
+}
 
+// rebuild recompone sesiones, conexiones y pico a partir de las últimas instantáneas.
+func (a *App) rebuild() {
 	a.sessions = a.sessions[:0]
 	a.byIP = map[string]string{}
 	seen := map[string]bool{}
@@ -440,6 +517,11 @@ func (a *App) draw() {
 	if a.dlg {
 		a.drawDialog(c)
 	}
+	if a.dlg && a.dlgKind == dlgNaviForm && a.form != nil && a.form.focus < 3 {
+		a.s.ShowCursor(a.form.cx, a.form.cy)
+	} else {
+		a.s.HideCursor()
+	}
 	a.s.Show()
 }
 
@@ -508,7 +590,7 @@ func (a *App) drawServer(c *canvas, w *Win) {
 	if a.navi {
 		a.svcLine(c, x, y+1, in.w-2, "navidrome")
 	} else {
-		a.kv(c, x, y+1, "URL", trunc(a.cfg.URL, in.w-12), stDim)
+		a.kv(c, x, y+1, "Navidrome", "○ sin configurar (F9)", stWarn)
 	}
 	var parts []string
 	for _, sv := range svcOrder {
@@ -932,6 +1014,12 @@ func (a *App) drawStatus(c *canvas) {
 		a.status = append(a.status, hit{rect{x, y, w, 1}, it.f})
 		x += w + 2
 	}
+	if a.flash != "" && time.Now().Before(a.flashUntil) {
+		c.fill(rect{0, y, a.W, 1}, ' ', stMenu) // el mensaje ocupa toda la barra
+		a.status = a.status[:0]
+		c.strMax(1, y, a.W-2, a.flash, sty(cBlack, cLGray).Bold(true), false)
+		return
+	}
 	ind, st := "● sin datos", sty(cDGray, cLGray)
 	switch {
 	case a.have && a.allOnline():
@@ -1006,6 +1094,10 @@ func (a *App) handle(ev tcell.Event) {
 		a.onKey(e)
 	case *tcell.EventMouse:
 		a.onMouse(e)
+	case *naviTestEvent:
+		if a.form != nil {
+			a.form.busy, a.form.ok, a.form.msg = false, e.ok, e.msg
+		}
 	}
 }
 
@@ -1077,6 +1169,8 @@ func (a *App) onKey(e *tcell.EventKey) {
 		a.nextWin(-1)
 	case tcell.KeyF8:
 		a.nextTheme()
+	case tcell.KeyF9:
+		a.openNaviForm()
 	case tcell.KeyF10:
 		a.openMenu(0)
 	case tcell.KeyUp:
@@ -1156,6 +1250,14 @@ func (a *App) onMouse(e *tcell.EventMouse) {
 		return
 	}
 	if a.dlg {
+		if a.dlgKind == dlgNaviForm && a.form != nil {
+			for i, r := range a.form.rects {
+				if r.contains(x, y) {
+					a.form.focus = i
+					return
+				}
+			}
+		}
 		for _, h := range append([]hit{}, a.dlgBtns...) {
 			if h.r.contains(x, y) {
 				h.act()
@@ -1333,11 +1435,16 @@ func (a *App) run(srcs []Source) {
 	snapCh := make(chan Snapshot, 4)
 	stop := make(chan struct{})
 	defer close(stop)
+	a.snapCh = snapCh
 	for _, src := range srcs {
-		p := make(chan struct{}, 1)
-		a.pokes = append(a.pokes, p)
-		go runPoller(src, a.cfg.Interval, snapCh, p, stop)
+		a.startPoller(src)
 	}
+	defer func() {
+		for svc := range a.pollers {
+			a.stopPoller(svc)
+		}
+	}()
+	a.startupChecks()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	a.layout()

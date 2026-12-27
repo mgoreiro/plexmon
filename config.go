@@ -24,9 +24,10 @@ type fileCfg struct {
 		User     string `json:"user"`
 		Password string `json:"password"`
 	} `json:"navidrome"`
-	DataDir       string  `json:"data_dir"`
-	RetentionDays int     `json:"retention_days"`
-	IntervalS     float64 `json:"interval_s"`
+	Telegram      TelegramCfg `json:"telegram"`
+	DataDir       string      `json:"data_dir"`
+	RetentionDays int         `json:"retention_days"`
+	IntervalS     float64     `json:"interval_s"`
 }
 
 func configCandidates(explicit string) []string {
@@ -107,4 +108,68 @@ func firstNonEmpty(v ...string) string {
 		}
 	}
 	return ""
+}
+
+// defaultConfigPath es donde se crea plexmon.json si no existe ninguno (el del usuario).
+func defaultConfigPath() string {
+	if d, err := os.UserConfigDir(); err == nil {
+		return filepath.Join(d, "plexmon", "plexmon.json")
+	}
+	return ""
+}
+
+// writeNavidromeAt modifica solo el bloque "navidrome" del fichero, conservando el resto
+// (incluidos campos desconocidos). Escritura atómica y permisos 0600.
+func writeNavidromeAt(path, url, user, pass string) error {
+	doc := map[string]any{}
+	if b, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(b, &doc); err != nil {
+			return fmt.Errorf("%s no es un JSON válido: %w", path, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	doc["navidrome"] = map[string]any{"url": url, "user": user, "password": pass}
+	out, _ := json.MarshalIndent(doc, "", "  ")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".plexmon-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(append(out, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// saveNavidromeCfg guarda la configuración de Navidrome en el fichero cargado (o en el del usuario
+// si no había ninguno o no se puede escribir). Devuelve la ruta realmente escrita y una nota opcional.
+func saveNavidromeCfg(current, url, user, pass string) (written, note string, err error) {
+	target := firstNonEmpty(current, defaultConfigPath())
+	if target == "" {
+		return "", "", fmt.Errorf("no hay directorio de configuración")
+	}
+	err = writeNavidromeAt(target, url, user, pass)
+	if err != nil && os.IsPermission(err) {
+		if alt := defaultConfigPath(); alt != "" && alt != target {
+			if err2 := writeNavidromeAt(alt, url, user, pass); err2 == nil {
+				return alt, fmt.Sprintf("sin permiso en %s; guardado en %s (el daemon del sistema no lo leerá)", target, alt), nil
+			}
+		}
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return target, "", nil
 }

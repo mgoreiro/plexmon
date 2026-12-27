@@ -40,7 +40,7 @@ Solo se lee en esta máquina y se envía únicamente al servidor configurado, en
 ## Teclas
 
 `Tab`/`F6` cambiar ventana · `↑ ↓ PgUp PgDn` selección · `F5` ampliar · `1`-`9` `0` `d` `m` `+`/`-` ventana de la gráfica · `s` servicio ·
-`F2` pausa · `F3` refrescar · `F10` o `Alt+letra` menús · `Alt-X` / `q` / `Ctrl-C` salir. Ratón soportado.
+`F2` pausa · `F3` refrescar · `F9` Navidrome · `F10` o `Alt+letra` menús · `Alt-X` / `q` / `Ctrl-C` salir. Ratón soportado.
 En macOS Terminal, active «Usar Option como tecla Meta» para `Alt`, o use `F10`.
 
 ## De dónde salen los datos
@@ -53,7 +53,17 @@ En macOS Terminal, active «Usar Option como tecla Meta» para `Alt`, o use `F10
 
 ## Navidrome
 
-Se activa indicando su URL (`--navidrome-url`, `NAVIDROME_URL` o `plexmon.json`). Las sesiones salen de la API
+**Desde la TUI:** `F9` (o Archivo → Navidrome...) abre un formulario con URL, usuario y contraseña (enmascarada).
+«Probar» comprueba la conexión y las credenciales; «Guardar» lo escribe en `plexmon.json` (conservando el resto de
+campos, permisos 600) y lo aplica al instante, sin reiniciar. Una URL vacía desactiva Navidrome. Si no puede escribir
+en el fichero cargado (p. ej. `/etc/plexmon/`), guarda en el del usuario y lo avisa (el daemon del sistema no lo leerá).
+Si hay variables `NAVIDROME_*` en el entorno, prevalecen sobre el fichero al arrancar (la TUI lo advierte al guardar).
+
+**Aviso de arranque:** si Navidrome no está configurado (o falta usuario/contraseña), la TUI lo advierte con un diálogo
+(«Configurar», «Más tarde», «No avisar más»; esto último se recuerda) y la ventana Servidor muestra `○ sin configurar (F9)`.
+El daemon registra el mismo aviso en su log.
+
+**Por línea de comandos o fichero:** se activa indicando su URL (`--navidrome-url`, `NAVIDROME_URL` o `plexmon.json`). Las sesiones salen de la API
 Subsonic `getNowPlaying`; hace falta un usuario y contraseña (`NAVIDROME_USER` / `NAVIDROME_PASSWORD` o `plexmon.json`).
 La contraseña no se envía: se usa autenticación por token (`md5(contraseña+salt)`). Sin credenciales solo se
 muestran las conexiones TCP al puerto. El tráfico es exacto en Linux (contadores por socket); en macOS se estima
@@ -92,6 +102,39 @@ Descomprima el paquete y ejecute, desde su carpeta:
 **Instalación manual** (alternativa): copie `contrib/plexmon.service` (Linux) o `contrib/es.mgoreiro.plexmon.plist` (macOS)
 a su sitio, cree `plexmon.json` a partir de `contrib/plexmon.json.example` (con permisos 600/640) y habilite el servicio.
 Como demonio del sistema en macOS (root) el token de Plex debe ir en la configuración. `--data-dir` o `PLEXMON_DATA` cambian la ruta del historial.
+
+## Bot de Telegram (solo en modo daemon)
+
+El daemon puede conectarse a un bot de Telegram para enviarte resúmenes periódicos y responder a comandos.
+La TUI no lo usa: el bot solo existe mientras el daemon esté en marcha.
+
+1. Crea el bot con [@BotFather](https://t.me/BotFather) (`/newbot`) y copia el token.
+2. Pon el token en `plexmon.json` (o en la variable `PLEXMON_TELEGRAM_TOKEN`) y reinicia el daemon.
+3. Escribe `/id` al bot: te contesta con el id de tu chat. Añádelo a `chat_ids` y reinicia.
+
+```json
+"telegram": {
+  "token": "123456:ABC...",
+  "chat_ids": [123456789],
+  "reports": [
+    {"schedule": "08:00",         "window": "24h", "charts": true},
+    {"schedule": "lun 09:00",     "window": "7d"},
+    {"schedule": "every 6h"}
+  ]
+}
+```
+
+**Informes (`reports`)** — `schedule`: `"08:00"` (diario), `"lun 09:00"` / `"mon 09:00"` (semanal; `dom lun mar mie jue vie sab`)
+o `"cada 6h"` / `"every 6h"` (mínimo 5 min). `window` es el período resumido (`90m`, `24h`, `7d`, `30d`, `hoy`, `semana`, `mes`;
+por defecto el propio período: 24 h, 7 d o el intervalo). `charts: true` adjunta una gráfica por servicio. Se usa la hora local del daemon.
+
+**Comandos:** `/resumen [período]` (por defecto 24h) · `/ahora` (tráfico y reproducciones en curso) ·
+`/grafica [plex|navidrome|todos] [período]` (por defecto 6h) · `/id` · `/ayuda`.
+
+**Seguridad:** el bot solo atiende a los chats de `chat_ids`; cualquier otro recibe únicamente su propio id (limitado a una respuesta por minuto)
+y no ve ningún dato. El token nunca se escribe en el log. Mantén `plexmon.json` con permisos 600/640. Las gráficas y resúmenes salen de las
+estadísticas de tráfico que ya guarda el daemon, y viajan por Telegram (cifrado en tránsito, no de extremo a extremo): contienen
+usuarios, títulos y equipos que están reproduciendo en `/ahora`.
 
 ## Compilar
 

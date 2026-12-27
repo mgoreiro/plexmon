@@ -8,6 +8,11 @@
     "user": "usuario",
     "password": "contraseña"
   },
+  "telegram": {
+    "token": "",
+    "chat_ids": [],
+    "reports": []
+  },
   "data_dir": "",
   "retention_days": 365,
   "interval_s": 2

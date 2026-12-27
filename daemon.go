@@ -7,7 +7,9 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
+	"time"
 )
 
 // runDaemon sondea los servicios sin interfaz y guarda el tráfico por minutos en disco.
@@ -25,26 +27,44 @@ func runDaemon(cfg Config, srcs []Source) error {
 		log.Printf("configuración: %s", cfg.ConfigFile)
 	}
 
+	switch {
+	case cfg.Demo:
+	case cfg.NaviURL == "":
+		log.Printf("AVISO: Navidrome no está configurado (plexmon.json, NAVIDROME_URL o --navidrome-url): solo se registrará Plex")
+	case cfg.NaviUser == "" || cfg.NaviPass == "":
+		log.Printf("AVISO: Navidrome sin usuario/contraseña: solo se registrarán sus conexiones TCP")
+	}
+
 	ch := make(chan Snapshot, 8)
 	stop := make(chan struct{})
-	defer close(stop)
+	var wg sync.WaitGroup
+	order := make([]string, 0, len(srcs))
+	for _, s := range srcs {
+		order = append(order, svcOf(s))
+	}
+	store := NewStore(dir, order)
+
+	if cfg.Telegram.Token != "" || len(cfg.Telegram.ChatIDs) > 0 || len(cfg.Telegram.Reports) > 0 {
+		bot, err := NewBot(cfg.Telegram, store, order)
+		if err != nil {
+			log.Printf("AVISO: telegram desactivado: %v", err)
+		} else {
+			wg.Add(1)
+			go func() { defer wg.Done(); bot.Run(stop) }()
+		}
+	}
+
 	for _, s := range srcs {
 		go runPoller(s, cfg.Interval, ch, nil, stop)
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 
-	trs := map[string]*Traffic{}
 	lastErr := map[string]string{}
 	for {
 		select {
 		case sn := <-ch:
-			tr := trs[sn.Svc]
-			if tr == nil {
-				tr = NewTraffic()
-				trs[sn.Svc] = tr
-			}
-			tr.ingest(sn)
+			n, err := store.Ingest(sn, rec)
 			if sn.Err != lastErr[sn.Svc] { // solo se registran los cambios de estado
 				if sn.Err == "" {
 					log.Printf("%s: conectado", sn.Svc)
@@ -53,17 +73,20 @@ func runDaemon(cfg Config, srcs []Source) error {
 				}
 				lastErr[sn.Svc] = sn.Err
 			}
-			if n, err := rec.Record(sn.Svc, tr, len(sn.Sessions), false); err != nil {
+			if err != nil {
 				log.Printf("error al escribir el historial: %v", err)
 			} else if n > 0 {
 				log.Printf("%s: %d minuto(s) guardados", sn.Svc, n)
 			}
 		case s := <-sig:
 			log.Printf("señal %v: guardando el minuto en curso y saliendo", s)
-			for svc, tr := range trs {
-				if _, err := rec.Record(svc, tr, 0, true); err != nil {
-					log.Printf("error al escribir el historial: %v", err)
-				}
+			close(stop)
+			store.Flush(rec)
+			waited := make(chan struct{})
+			go func() { wg.Wait(); close(waited) }()
+			select { // getUpdates puede tardar hasta 25 s en volver: no se espera más de 3 s
+			case <-waited:
+			case <-time.After(3 * time.Second):
 			}
 			return nil
 		}

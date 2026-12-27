@@ -19,7 +19,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
-const version = "0.2.1"
+const version = "0.3.0"
 
 type Config struct {
 	URL        string
@@ -32,6 +32,7 @@ type Config struct {
 	NaviURL    string
 	NaviUser   string
 	NaviPass   string
+	Telegram   TelegramCfg
 	DataDir    string
 	Retention  int
 	ConfigPath string
@@ -108,6 +109,8 @@ func resolve(cfg *Config, needToken bool) error {
 	cfg.NaviURL = firstNonEmpty(cfg.NaviURL, os.Getenv("NAVIDROME_URL"), fc.Navidrome.URL)
 	cfg.NaviUser = firstNonEmpty(cfg.NaviUser, os.Getenv("NAVIDROME_USER"), fc.Navidrome.User)
 	cfg.NaviPass = firstNonEmpty(cfg.NaviPass, os.Getenv("NAVIDROME_PASSWORD"), fc.Navidrome.Password)
+	cfg.Telegram = fc.Telegram
+	cfg.Telegram.Token = firstNonEmpty(os.Getenv("PLEXMON_TELEGRAM_TOKEN"), fc.Telegram.Token)
 	cfg.DataDir = firstNonEmpty(cfg.DataDir, os.Getenv("PLEXMON_DATA"), fc.DataDir)
 	if cfg.Retention = fc.RetentionDays; cfg.Retention == 0 {
 		cfg.Retention = 365
