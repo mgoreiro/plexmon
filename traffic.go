@@ -78,12 +78,15 @@ func (t *Traffic) prune() {
 	}
 }
 
-// Series devuelve n columnas que cubren los últimos `window` segundos (la más antigua primero).
-// Cada columna es la media de los segundos que le corresponden; si hay más columnas que
-// segundos, cada segundo se estira a varias columnas.
-func (t *Traffic) Series(n, window int) (lan, wan []float64) {
+// Series devuelve n columnas que cubren los `window` segundos que terminan en `end`
+// (0 = último segundo conocido), la más antigua primero. Cada columna es la media de los
+// segundos que le corresponden; si hay más columnas que segundos, cada segundo se estira.
+func (t *Traffic) Series(n, window int, end int64) (lan, wan []float64) {
 	lan, wan = make([]float64, n), make([]float64, n)
-	if t.latest == 0 || window < 1 || n < 1 {
+	if end == 0 {
+		end = t.latest
+	}
+	if end == 0 || window < 1 || n < 1 {
 		return
 	}
 	for i := 0; i < n; i++ {
@@ -94,7 +97,7 @@ func (t *Traffic) Series(n, window int) (lan, wan []float64) {
 		}
 		var sl, sw float64
 		for s := s0; s < s1; s++ {
-			if v, ok := t.sec[t.latest-int64(window-1-s)]; ok {
+			if v, ok := t.sec[end-int64(window-1-s)]; ok {
 				sl += v[0]
 				sw += v[1]
 			}
@@ -102,6 +105,53 @@ func (t *Traffic) Series(n, window int) (lan, wan []float64) {
 		lan[i], wan[i] = sl/float64(s1-s0), sw/float64(s1-s0)
 	}
 	return
+}
+
+// MinuteBytes agrega los 60 segundos del minuto k (unix/60) en memoria.
+func (t *Traffic) MinuteBytes(k int64) (m MinRec, has bool) {
+	for s := k * 60; s < k*60+60; s++ {
+		if v, ok := t.sec[s]; ok {
+			has = true
+			m.Lan += v[0]
+			m.Wan += v[1]
+			m.Peak = max(m.Peak, v[0]+v[1])
+		}
+	}
+	return
+}
+
+// firstSec devuelve el segundo más antiguo en memoria (0 si no hay).
+func (t *Traffic) firstSec() int64 {
+	var f int64
+	for at := range t.sec {
+		if f == 0 || at < f {
+			f = at
+		}
+	}
+	return f
+}
+
+// ingest incorpora una instantánea de cualquier servicio al almacén de tráfico.
+func (t *Traffic) ingest(sn Snapshot) {
+	switch {
+	case len(sn.BW) > 0:
+		t.ApplyStats(sn.BW)
+	case sn.BWExplicit:
+		t.ApplyFallback(sn.At.Unix(), 0, 0)
+	default:
+		var lan, wan float64
+		for _, s := range sn.Sessions {
+			if s.State != "playing" && s.State != "buffering" {
+				continue
+			}
+			if s.Local {
+				lan += float64(s.Kbps) * 125
+			} else {
+				wan += float64(s.Kbps) * 125
+			}
+		}
+		t.ApplyFallback(sn.At.Unix(), lan, wan)
+	}
 }
 
 // Current: media de los últimos 3 segundos.

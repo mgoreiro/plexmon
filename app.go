@@ -45,7 +45,13 @@ type hit struct {
 }
 
 // Ventanas de tiempo predefinidas de la gráfica, en minutos.
-var windows = []int{1, 5, 15, 30, 60, 120, 180}
+var windows = []int{1, 5, 15, 30, 60, 120, 180, 360, 720, 1440, 10080, 43200}
+
+// memWindow: hasta aquí (segundos) la gráfica usa la memoria (1 s de resolución); más allá, el historial en disco.
+const memWindow = 180 * 60
+
+var svcOrder = []string{"plex", "navidrome"}
+var svcLabel = map[string]string{"plex": "Plex", "navidrome": "Navidrome"}
 
 type App struct {
 	s        tcell.Screen
@@ -55,9 +61,15 @@ type App struct {
 	focus    winID
 	zoom     bool
 	winIdx   int
-	tr       *Traffic
-	snap     Snapshot
+	trs      map[string]*Traffic
+	snaps    map[string]Snapshot
 	have     bool
+	peak     float64
+	view     string // all | plex | navidrome
+	navi     bool
+	hist     *History
+	sessions []Session
+	pokes    []chan struct{}
 	paused   bool
 	started  time.Time
 	first    map[string]time.Time
@@ -76,7 +88,6 @@ type App struct {
 	licW     int
 	licLines []string
 	quit     bool
-	poke     chan struct{}
 	prevBtn  tcell.ButtonMask
 	status   []hit
 	user     userCfg
@@ -85,9 +96,10 @@ type App struct {
 }
 
 func newApp(s tcell.Screen, cfg Config) *App {
-	a := &App{s: s, cfg: cfg, tr: NewTraffic(), started: time.Now(),
-		first: map[string]time.Time{}, byIP: map[string]string{},
-		poke: make(chan struct{}, 1), focus: wSessions}
+	a := &App{s: s, cfg: cfg, started: time.Now(),
+		trs: map[string]*Traffic{"plex": NewTraffic(), "navidrome": NewTraffic()}, snaps: map[string]Snapshot{},
+		first: map[string]time.Time{}, byIP: map[string]string{}, focus: wSessions, view: "all",
+		navi: cfg.NaviURL != "" || cfg.Demo, hist: NewHistory(dataDirFor(cfg.DataDir, false))}
 	titles := [nWins]string{"Servidor", "Sesiones activas", "Tráfico", "Conexiones TCP"}
 	for i := range a.wins {
 		a.wins[i] = &Win{id: winID(i), title: titles[i]}
@@ -183,17 +195,27 @@ func (a *App) nextTheme() {
 
 func (a *App) togglePause() { a.paused = !a.paused }
 func (a *App) refresh() {
-	select {
-	case a.poke <- struct{}{}:
-	default:
+	for _, p := range a.pokes {
+		select {
+		case p <- struct{}{}:
+		default:
+		}
 	}
 }
 func (a *App) nextWin(d int) { a.focus = winID((int(a.focus) + d + int(nWins)) % int(nWins)) }
 func fmtWindow(m int) string {
-	if m >= 60 && m%60 == 0 {
+	switch {
+	case m >= 1440 && m%1440 == 0:
+		return fmt.Sprintf("%d d", m/1440)
+	case m >= 60 && m%60 == 0:
 		return fmt.Sprintf("%d h", m/60)
 	}
 	return fmt.Sprintf("%d min", m)
+}
+
+// winKey: tecla rápida de cada ventana de tiempo (1-9, 0, d, m).
+func winKey(i int) string {
+	return []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "d", "m"}[i]
 }
 
 func (a *App) setWindow(i int) {
@@ -214,18 +236,96 @@ func (a *App) rebuildGraphMenu() {
 			mark = "• "
 		}
 		items = append(items, menuItem{
-			label: fmt.Sprintf("~%d~ %s%s", i+1, mark, fmt.Sprintf("%d minutos", m)),
+			label: fmt.Sprintf("~%s~ %s%s", winKey(i), mark, fmtWindow(m)),
 			act:   func() { a.setWindow(i) },
 		})
 	}
 	items = append(items, menuItem{sep: true},
-		menuItem{label: "~M~ás tiempo", key: "+", act: func() { a.setScale(1) }},
-		menuItem{label: "M~e~nos tiempo", key: "-", act: func() { a.setScale(-1) }})
+		menuItem{label: "~+~ Más tiempo", key: "+", act: func() { a.setScale(1) }},
+		menuItem{label: "~-~ Menos tiempo", key: "-", act: func() { a.setScale(-1) }})
+	if a.navi {
+		items = append(items, menuItem{sep: true})
+		for _, v := range []struct{ id, k, l string }{{"all", "t", "Todos los servicios"}, {"plex", "p", "Solo Plex"}, {"navidrome", "n", "Solo Navidrome"}} {
+			v := v
+			mark := "  "
+			if a.view == v.id {
+				mark = "• "
+			}
+			items = append(items, menuItem{label: fmt.Sprintf("~%s~ %s%s", v.k, mark, v.l), act: func() { a.setView(v.id) }})
+		}
+	}
 	for i := range a.menus {
 		if hotKey(a.menus[i].title) == 'g' {
 			a.menus[i].items = items
 		}
 	}
+}
+
+func (a *App) setView(v string) {
+	if !a.navi {
+		return
+	}
+	a.view = v
+	a.rebuildGraphMenu()
+}
+
+func (a *App) nextView() {
+	order := []string{"all", "plex", "navidrome"}
+	for i, v := range order {
+		if v == a.view {
+			a.setView(order[(i+1)%len(order)])
+			return
+		}
+	}
+}
+
+// svcs devuelve los servicios que muestra la gráfica según el filtro.
+func (a *App) svcs() []string {
+	switch {
+	case !a.navi:
+		return []string{"plex"}
+	case a.view == "plex" || a.view == "navidrome":
+		return []string{a.view}
+	}
+	return svcOrder
+}
+
+func (a *App) anchor() int64 {
+	var end int64
+	for _, sv := range a.svcs() {
+		end = max(end, a.trs[sv].latest)
+	}
+	return end
+}
+
+// series devuelve las columnas de la gráfica: memoria (1 s) o historial en disco para ventanas largas.
+func (a *App) series(n, window int) (lan, wan []float64) {
+	end := a.anchor()
+	if window <= memWindow {
+		lan, wan = make([]float64, n), make([]float64, n)
+		for _, sv := range a.svcs() {
+			l, w := a.trs[sv].Series(n, window, end)
+			for i := range lan {
+				lan[i] += l[i]
+				wan[i] += w[i]
+			}
+		}
+		return
+	}
+	a.hist.Refresh(window/86400 + 1)
+	if end == 0 {
+		end = time.Now().Unix()
+	}
+	return a.hist.Series(a.svcs(), n, window, end, a.trs)
+}
+
+func (a *App) current() (lan, wan float64) {
+	for _, sv := range a.svcs() {
+		l, w := a.trs[sv].Current()
+		lan += l
+		wan += w
+	}
+	return
 }
 
 // ---- Datos ----
@@ -234,37 +334,45 @@ func (a *App) apply(sn Snapshot) {
 	if a.paused {
 		return
 	}
-	a.snap, a.have = sn, true
-	if len(sn.BW) > 0 {
-		a.tr.ApplyStats(sn.BW)
-	} else {
-		var lan, wan float64
-		for _, s := range sn.Sessions {
-			if s.State != "playing" && s.State != "buffering" {
-				continue
-			}
-			if s.Local {
-				lan += float64(s.Kbps) * 125
-			} else {
-				wan += float64(s.Kbps) * 125
-			}
-		}
-		a.tr.ApplyFallback(sn.At.Unix(), lan, wan)
+	if sn.Svc == "" {
+		sn.Svc = "plex"
 	}
+	a.snaps[sn.Svc], a.have = sn, true
+	tr := a.trs[sn.Svc]
+	if tr == nil {
+		tr = NewTraffic()
+		a.trs[sn.Svc] = tr
+	}
+	tr.ingest(sn)
+
+	a.sessions = a.sessions[:0]
 	a.byIP = map[string]string{}
-	for _, s := range sn.Sessions {
-		if s.Address != "" {
-			a.byIP[s.Address] = s.User + "/" + s.Player
-		}
-	}
 	seen := map[string]bool{}
-	a.conns = append(a.conns[:0], sn.Conns...)
-	for _, c := range a.conns {
-		seen[c.Key] = true
-		if _, ok := a.first[c.Key]; !ok {
-			a.first[c.Key] = sn.At
+	conns := []ConnInfo{}
+	var cur float64
+	for _, sv := range svcOrder {
+		s, ok := a.snaps[sv]
+		if !ok {
+			continue
 		}
+		a.sessions = append(a.sessions, s.Sessions...)
+		for _, x := range s.Sessions {
+			if x.Address != "" {
+				a.byIP[sv+"|"+x.Address] = x.User + "/" + x.Player
+			}
+		}
+		for _, c := range s.Conns {
+			seen[c.Key] = true
+			if _, ok := a.first[c.Key]; !ok {
+				a.first[c.Key] = s.At
+			}
+		}
+		conns = append(conns, s.Conns...)
+		l, w := a.trs[sv].Current()
+		cur += l + w
 	}
+	a.conns = conns
+	a.peak = max(a.peak, cur)
 	for k := range a.first {
 		if !seen[k] {
 			delete(a.first, k)
@@ -375,47 +483,68 @@ func (a *App) kv(c *canvas, x, y int, k, v string, vs tcell.Style) {
 	c.str(x+10, y, v, vs)
 }
 
-func (a *App) drawServer(c *canvas, w *Win) {
-	in := inner(w.r)
-	x, y := in.x+1, in.y
-	sn := a.snap
-	if !a.have {
-		c.str(x, y, "Conectando...", stWarn)
+func (a *App) svcLine(c *canvas, x, y, w int, sv string) {
+	sn, ok := a.snaps[sv]
+	label := svcLabel[sv]
+	if !ok {
+		a.kv(c, x, y, label, "● conectando...", stWarn)
 		return
 	}
 	if sn.Online {
-		name := sn.Name
-		if name == "" {
-			name = "Plex Media Server"
+		txt := fmt.Sprintf("● %d ms", sn.Latency.Milliseconds())
+		if sn.Version != "" {
+			txt += " v" + sn.Version
 		}
-		a.kv(c, x, y, "Servidor", trunc(name, in.w-12), stText)
-		a.kv(c, x, y+1, "Estado", fmt.Sprintf("● En línea (%d ms)", sn.Latency.Milliseconds()), stOK)
+		a.kv(c, x, y, label, trunc(txt, w-11), stOK)
+		return
+	}
+	a.kv(c, x, y, label, trunc("● "+firstNonEmpty(sn.Err, "sin conexión"), w-11), stBad)
+}
+
+func (a *App) drawServer(c *canvas, w *Win) {
+	in := inner(w.r)
+	x, y := in.x+1, in.y
+	a.svcLine(c, x, y, in.w-2, "plex")
+	if a.navi {
+		a.svcLine(c, x, y+1, in.w-2, "navidrome")
 	} else {
-		a.kv(c, x, y, "Servidor", "-", stDim)
-		a.kv(c, x, y+1, "Estado", "● Sin conexión", stBad)
-		c.strMax(x, y+6, in.w-2, sn.Err, stBad, false)
+		a.kv(c, x, y+1, "URL", trunc(a.cfg.URL, in.w-12), stDim)
 	}
-	if sn.Version != "" {
-		c.strMax(x+10+2+len([]rune(sn.Name)), y, max(0, in.w-14-len([]rune(sn.Name))), "v"+sn.Version, stDim, false)
-	}
-	a.kv(c, x, y+2, "URL", trunc(a.cfg.URL, in.w-12), stDim)
-	direct, trans := 0, 0
-	for _, s := range sn.Sessions {
-		if s.Mode == "Transcode" {
-			trans++
-		} else {
-			direct++
+	var parts []string
+	for _, sv := range svcOrder {
+		if sv == "navidrome" && !a.navi {
+			continue
 		}
+		sn := a.snaps[sv]
+		trans := 0
+		for _, s := range sn.Sessions {
+			if s.Mode == "Transcode" {
+				trans++
+			}
+		}
+		p := fmt.Sprintf("%s %d", string([]rune(svcLabel[sv])[0]), len(sn.Sessions))
+		if trans > 0 {
+			p += fmt.Sprintf(" (%d tc)", trans)
+		}
+		parts = append(parts, p)
 	}
-	a.kv(c, x, y+3, "Streams", fmt.Sprintf("%d  (%d dir. / %d transc.)", len(sn.Sessions), direct, trans), stText)
-	lan, wan := a.tr.Current()
-	a.kv(c, x, y+4, "LAN", fmtRate(lan), stOK)
-	a.kv(c, x, y+5, "WAN", fmtRate(wan), stWarn)
-	if sn.Online {
-		a.kv(c, x, y+6, "Pico", fmtRate(a.tr.Peak), stText)
+	a.kv(c, x, y+2, "Streams", strings.Join(parts, "   "), stText)
+	lan, wan := a.current()
+	a.kv(c, x, y+3, "LAN", fmtRate(lan), stOK)
+	a.kv(c, x, y+4, "WAN", fmtRate(wan), stWarn)
+	a.kv(c, x, y+5, "Pico", fmtRate(a.peak), stText)
+	var tot float64
+	for _, sv := range a.svcs() {
+		tot += a.trs[sv].TotalLan + a.trs[sv].TotalWan
 	}
+	a.kv(c, x, y+6, "Total", fmt.Sprintf("%s en %s", fmtBytes(tot), fmtDur(time.Since(a.started))), stText)
 	if in.h > 7 {
-		a.kv(c, x, y+7, "Total", fmt.Sprintf("%s en %s", fmtBytes(a.tr.TotalLan+a.tr.TotalWan), fmtDur(time.Since(a.started))), stText)
+		a.hist.Refresh(1)
+		hs := "sin datos (daemon)"
+		if n := a.hist.Minutes(); n > 0 {
+			hs = fmt.Sprintf("%s guardados", fmtSpan(time.Duration(n)*time.Minute))
+		}
+		a.kv(c, x, y+7, "Historial", trunc(hs, in.w-12), stDim)
 	}
 }
 
@@ -423,6 +552,7 @@ func (a *App) drawSessions(c *canvas, w *Win) {
 	cols := []col{
 		{title: "Usuario", w: 10},
 		{title: "Contenido"},
+		{title: "Srv", w: 4, minW: 48},
 		{title: "Estado", w: 7, minW: 50},
 		{title: "Modo", w: 10, minW: 62},
 		{title: "Cliente", w: 14, minW: 78},
@@ -431,7 +561,7 @@ func (a *App) drawSessions(c *canvas, w *Win) {
 		{title: "Mb/s", w: 5, right: true},
 	}
 	var rows [][]cell
-	for _, s := range a.snap.Sessions {
+	for _, s := range a.sessions {
 		stSt, stTxt := stOK, "Play"
 		switch s.State {
 		case "paused":
@@ -443,24 +573,51 @@ func (a *App) drawSessions(c *canvas, w *Win) {
 		if s.Mode == "Transcode" {
 			md = stWarn
 		}
-		pct := s.Progress()
-		bar := int(math.Round(pct * 8))
-		prog := strings.Repeat("█", bar) + strings.Repeat("░", 8-bar) + fmt.Sprintf(" %3d%%", int(pct*100))
+		prog, usr, srv := "", stLabel, "Plex"
+		if s.Svc == "navidrome" {
+			usr, srv = stOK, "Navi"
+		} else {
+			pct := s.Progress()
+			bar := int(math.Round(pct * 8))
+			prog = strings.Repeat("█", bar) + strings.Repeat("░", 8-bar) + fmt.Sprintf(" %3d%%", int(pct*100))
+		}
 		rows = append(rows, []cell{
-			txs(s.User, stLabel), tx(s.Title), txs(stTxt, stSt), txs(s.Mode, md),
-			tx(s.Player), tx(prog), tx(s.Address), tx(fmt.Sprintf("%.1f", float64(s.Kbps)/1000)),
+			txs(s.User, usr), tx(s.Title), txs(srv, usr), txs(stTxt, stSt), txs(s.Mode, md),
+			tx(s.Player), tx(prog), tx(firstNonEmpty(s.Address, "-")), tx(fmt.Sprintf("%.1f", float64(s.Kbps)/1000)),
 		})
 	}
 	msg := "No hay reproducciones activas"
-	if !a.snap.Online && a.have {
-		msg = "Servidor no disponible"
+	if a.have && !a.anyOnline() {
+		msg = "Servidores no disponibles"
 	}
 	a.table(c, w, cols, rows, msg)
+}
+
+func (a *App) allOnline() bool {
+	for _, sv := range svcOrder {
+		if sv == "navidrome" && !a.navi {
+			continue
+		}
+		if sn, ok := a.snaps[sv]; !ok || !sn.Online {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) anyOnline() bool {
+	for _, sn := range a.snaps {
+		if sn.Online {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) drawConns(c *canvas, w *Win) {
 	cols := []col{
 		{title: "Remoto", w: 22},
+		{title: "Srv", w: 4, minW: 44},
 		{title: "Tipo", w: 4, minW: 40},
 		{title: "Cliente"},
 		{title: "Tiempo", w: 8, minW: 66},
@@ -473,23 +630,29 @@ func (a *App) drawConns(c *canvas, w *Win) {
 		if cn.LAN {
 			tp, ts = "LAN", stOK
 		}
-		cl := a.byIP[cn.IP]
+		cl := a.byIP[cn.Svc+"|"+cn.IP]
+		srv := "Plex"
+		if cn.Svc == "navidrome" {
+			srv = "Navi"
+		}
 		if cl == "" {
 			cl = "-"
 		}
 		dur := "-"
 		if t, ok := a.first[cn.Key]; ok {
-			dur = fmtDur(a.snap.At.Sub(t))
+			dur = fmtDur(time.Since(t))
 		}
 		out, in := "n/d", "n/d"
 		if cn.HasRates {
 			out, in = fmtRate(cn.Tx), fmtRate(cn.Rx)
 		}
-		rows = append(rows, []cell{tx(cn.IP + ":" + cn.Port), txs(tp, ts), tx(cl), tx(dur), tx(out), tx(in)})
+		rows = append(rows, []cell{tx(cn.IP + ":" + cn.Port), tx(srv), txs(tp, ts), tx(cl), tx(dur), tx(out), tx(in)})
 	}
-	msg := "Sin conexiones al puerto de Plex"
-	if a.snap.ConnsErr != "" {
-		msg = a.snap.ConnsErr
+	msg := "Sin conexiones a los puertos de Plex/Navidrome"
+	for _, sn := range a.snaps {
+		if sn.ConnsErr != "" {
+			msg = sn.ConnsErr
+		}
 	}
 	a.table(c, w, cols, rows, msg)
 }
@@ -626,20 +789,7 @@ func niceMax(v float64) float64 {
 func (a *App) drawGraph(c *canvas, w *Win) {
 	in := inner(w.r)
 	win := windows[a.winIdx] * 60
-	lanNow, wanNow := a.tr.Current()
-	// Leyenda
-	x := in.x + 1
-	x = c.str(x, in.y, "■", sty(cLGreen, cBlue))
-	x = c.str(x, in.y, " LAN  ", stText)
-	x = c.str(x, in.y, "■", sty(cYellow, cBlue))
-	x = c.str(x, in.y, " WAN   ", stText)
-	src := "stats Plex"
-	if !a.tr.HaveStats {
-		src = "estimado por sesiones"
-	}
-	c.strMax(x, in.y, in.x+in.w-x-1, fmt.Sprintf("Ahora %s | Pico %s | ventana %s | %s | 1-7 +/-",
-		fmtRate(lanNow+wanNow), fmtRate(a.tr.Peak), fmtWindow(windows[a.winIdx]), src), stDim, false)
-
+	lanNow, wanNow := a.current()
 	axisW := 10
 	px := in.x + axisW
 	pw := in.w - axisW - 1
@@ -648,12 +798,39 @@ func (a *App) drawGraph(c *canvas, w *Win) {
 		return
 	}
 	py := in.y + 1
-	lan, wan := a.tr.Series(pw, win)
+	lan, wan := a.series(pw, win)
 	peak := 0.0
 	for i := range lan {
 		peak = math.Max(peak, (lan[i]+wan[i])*8/1e6)
 	}
 	top := niceMax(peak * 1.05)
+	// Leyenda
+	x := in.x + 1
+	x = c.str(x, in.y, "■", sty(cLGreen, cBlue))
+	x = c.str(x, in.y, " LAN  ", stText)
+	x = c.str(x, in.y, "■", sty(cYellow, cBlue))
+	x = c.str(x, in.y, " WAN   ", stText)
+	who := "Plex"
+	if a.navi {
+		who = map[string]string{"all": "Todo", "plex": "Plex", "navidrome": "Navidrome"}[a.view]
+	}
+	var srcs []string
+	for _, sv := range a.svcs() {
+		if b := a.snaps[sv].BWSrc; b != "" {
+			srcs = append(srcs, string([]rune(svcLabel[sv])[0])+":"+b)
+		}
+	}
+	info := fmt.Sprintf("%s · ahora %s · pico %s · %s", who, fmtRate(lanNow+wanNow), fmtRate(peak*1e6/8), fmtWindow(windows[a.winIdx]))
+	if win > memWindow {
+		if a.hist.Minutes() == 0 {
+			info += " · sin historial (daemon)"
+		} else {
+			info += " · historial"
+		}
+	} else if len(srcs) > 0 {
+		info += " · " + strings.Join(srcs, " ")
+	}
+	c.strMax(x, in.y, in.x+in.w-x-1, info, stDim, false)
 	// Ejes
 	for r := 0; r < ph; r++ {
 		if r == 0 || r == ph-1 || r == ph/2 {
@@ -757,8 +934,10 @@ func (a *App) drawStatus(c *canvas) {
 	}
 	ind, st := "● sin datos", sty(cDGray, cLGray)
 	switch {
-	case a.have && a.snap.Online:
+	case a.have && a.allOnline():
 		ind, st = "● conectado", sty(cGreen, cLGray)
+	case a.have && a.anyOnline():
+		ind, st = "● parcial", sty(cBlack, cLGray)
 	case a.have:
 		ind, st = "● desconectado", sty(cRed, cLGray)
 	}
@@ -812,7 +991,7 @@ func (a *App) selMove(d int) {
 func (a *App) rowsOf(id winID) int {
 	switch id {
 	case wSessions:
-		return len(a.snap.Sessions)
+		return len(a.sessions)
 	case wConns:
 		return len(a.conns)
 	}
@@ -934,8 +1113,16 @@ func (a *App) onKey(e *tcell.EventKey) {
 			a.setScale(1)
 		case '-', '_':
 			a.setScale(-1)
-		case '1', '2', '3', '4', '5', '6', '7':
+		case 's':
+			a.nextView()
+		case '1', '2', '3', '4', '5', '6', '7', '8', '9':
 			a.setWindow(int(r - '1'))
+		case '0':
+			a.setWindow(9)
+		case 'd':
+			a.setWindow(10)
+		case 'm':
+			a.setWindow(11)
 		case 'p':
 			a.togglePause()
 		case 'z':
@@ -1095,11 +1282,16 @@ func fmtDur(d time.Duration) string {
 }
 
 func fmtSpan(d time.Duration) string {
-	s := int(d.Seconds())
-	if s >= 120 {
-		return fmt.Sprintf("%dm", s/60)
+	sec := int(d.Seconds())
+	switch {
+	case sec >= 2*86400:
+		return fmt.Sprintf("%dd", sec/86400)
+	case sec >= 7200:
+		return fmt.Sprintf("%dh", sec/3600)
+	case sec >= 120:
+		return fmt.Sprintf("%dm", sec/60)
 	}
-	return fmt.Sprintf("%ds", s)
+	return fmt.Sprintf("%ds", sec)
 }
 
 // ---- Bucle principal ----
@@ -1126,7 +1318,7 @@ func runPoller(src Source, every time.Duration, out chan<- Snapshot, poke <-chan
 	}
 }
 
-func (a *App) run(src Source) {
+func (a *App) run(srcs []Source) {
 	evCh := make(chan tcell.Event, 16)
 	go func() {
 		for {
@@ -1138,10 +1330,14 @@ func (a *App) run(src Source) {
 			evCh <- ev
 		}
 	}()
-	snapCh := make(chan Snapshot, 1)
+	snapCh := make(chan Snapshot, 4)
 	stop := make(chan struct{})
 	defer close(stop)
-	go runPoller(src, a.cfg.Interval, snapCh, a.poke, stop)
+	for _, src := range srcs {
+		p := make(chan struct{}, 1)
+		a.pokes = append(a.pokes, p)
+		go runPoller(src, a.cfg.Interval, snapCh, p, stop)
+	}
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	a.layout()

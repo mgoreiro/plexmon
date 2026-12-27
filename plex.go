@@ -18,6 +18,7 @@ import (
 // ---- Modelo de datos ----
 
 type Session struct {
+	Svc      string // plex | navidrome
 	ID       string
 	User     string
 	Title    string
@@ -56,6 +57,7 @@ type BWPoint struct {
 
 // ConnInfo: conexión TCP establecida contra el puerto de Plex.
 type ConnInfo struct {
+	Svc      string
 	Key      string
 	IP       string
 	Port     string
@@ -65,6 +67,7 @@ type ConnInfo struct {
 }
 
 type Snapshot struct {
+	Svc      string // plex | navidrome
 	At       time.Time
 	Online   bool
 	Err      string
@@ -75,6 +78,9 @@ type Snapshot struct {
 	Conns    []ConnInfo
 	ConnsErr string
 	BW       []BWPoint
+	// BWExplicit: la fuente ya calcula el tráfico (sin BW = 0), no estimar por sesiones.
+	BWExplicit bool
+	BWSrc      string // origen del tráfico: stats | conexiones | estimado
 }
 
 type Source interface{ Poll() Snapshot }
@@ -151,7 +157,7 @@ func errText(err error) string {
 type PlexSource struct {
 	c    *Client
 	port int
-	prev map[string]connPrev
+	ct   connTracker
 }
 
 type connPrev struct {
@@ -160,7 +166,7 @@ type connPrev struct {
 }
 
 func NewPlexSource(base, token string, port int) *PlexSource {
-	return &PlexSource{c: NewClient(base, token), port: port, prev: map[string]connPrev{}}
+	return &PlexSource{c: NewClient(base, token), port: port, ct: connTracker{prev: map[string]connPrev{}}}
 }
 
 type rawMeta struct {
@@ -246,13 +252,13 @@ func (m rawMeta) toSession() Session {
 }
 
 func (p *PlexSource) Poll() Snapshot {
-	sn := Snapshot{At: time.Now()}
+	sn := Snapshot{Svc: "plex", At: time.Now()}
 
 	// Conexiones TCP del sistema operativo (independiente de la API).
 	if raw, err := listConns(p.port); err != nil {
 		sn.ConnsErr = errText(err)
 	} else {
-		sn.Conns = p.rates(raw, sn.At)
+		sn.Conns = p.ct.rates(raw, sn.At, "plex")
 	}
 
 	t0 := time.Now()
@@ -279,7 +285,9 @@ func (p *PlexSource) Poll() Snapshot {
 		sn.Err = "sesiones: " + errText(err)
 	} else {
 		for _, m := range ss.MC.Metadata {
-			sn.Sessions = append(sn.Sessions, m.toSession())
+			ss := m.toSession()
+			ss.Svc = "plex"
+			sn.Sessions = append(sn.Sessions, ss)
 		}
 	}
 
@@ -302,15 +310,21 @@ func (p *PlexSource) Poll() Snapshot {
 			sn.BW = append(sn.BW, BWPoint{At: s.At, Lan: s.Lan, Bytes: s.Bytes})
 		}
 	}
+	sn.BWSrc = "estimado"
+	if len(sn.BW) > 0 {
+		sn.BWSrc = "stats"
+	}
 	return sn
 }
 
-// rates convierte las conexiones crudas en ConnInfo calculando tasas por diferencia.
-func (p *PlexSource) rates(raw []rawConn, now time.Time) []ConnInfo {
+// connTracker convierte conexiones crudas en ConnInfo calculando tasas por diferencia.
+type connTracker struct{ prev map[string]connPrev }
+
+func (p *connTracker) rates(raw []rawConn, now time.Time, svc string) []ConnInfo {
 	cur := make(map[string]connPrev, len(raw))
 	out := make([]ConnInfo, 0, len(raw))
 	for _, r := range raw {
-		ci := ConnInfo{Key: r.Local + "|" + r.Remote, IP: r.IP, Port: r.Port, LAN: isLAN(r.IP)}
+		ci := ConnInfo{Svc: svc, Key: svc + "|" + r.Local + "|" + r.Remote, IP: r.IP, Port: r.Port, LAN: isLAN(r.IP)}
 		if r.HasBytes {
 			cur[ci.Key] = connPrev{r.Tx, r.Rx, now}
 			if pv, ok := p.prev[ci.Key]; ok {

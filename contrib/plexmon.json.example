@@ -1,0 +1,14 @@
+{
+  "plex": {
+    "url": "http://127.0.0.1:32400",
+    "token": "TOKEN_DE_PLEX"
+  },
+  "navidrome": {
+    "url": "http://127.0.0.1:4533",
+    "user": "usuario",
+    "password": "contraseña"
+  },
+  "data_dir": "",
+  "retention_days": 365,
+  "interval_s": 2
+}

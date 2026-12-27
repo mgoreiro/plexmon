@@ -88,7 +88,7 @@ func TestTraffic(t *testing.T) {
 	if tr.TotalLan != 3000 || tr.TotalWan != 500 {
 		t.Errorf("totales %v %v", tr.TotalLan, tr.TotalWan)
 	}
-	lan, wan := tr.Series(3, 3)
+	lan, wan := tr.Series(3, 3, 0)
 	if lan[2] != 2000 || lan[1] != 1000 || wan[1] != 500 || lan[0] != 0 {
 		t.Errorf("serie %v %v", lan, wan)
 	}
@@ -227,7 +227,7 @@ func TestWindows(t *testing.T) {
 		a.setWindow(i)
 		a.draw()
 		out := dump(s)
-		if !strings.Contains(out, "ventana "+fmtWindow(windows[i])) {
+		if !strings.Contains(out, "· "+fmtWindow(windows[i])) {
 			t.Errorf("ventana %d no aparece en la cabecera", windows[i])
 		}
 		if i == 6 && os.Getenv("DUMP") != "" {

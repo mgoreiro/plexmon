@@ -19,16 +19,23 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 type Config struct {
-	URL      string
-	Token    string
-	TokenSrc string
-	Interval time.Duration
-	Demo     bool
-	Port     int
-	Theme    string
+	URL        string
+	Token      string
+	TokenSrc   string
+	Interval   time.Duration
+	Demo       bool
+	Port       int
+	Theme      string
+	NaviURL    string
+	NaviUser   string
+	NaviPass   string
+	DataDir    string
+	Retention  int
+	ConfigPath string
+	ConfigFile string // ruta del fichero cargado (informativo)
 }
 
 func envOr(k, def string) string {
@@ -73,15 +80,97 @@ func findLocalToken() (token, src string) {
 	return "", ""
 }
 
+// registerFlags define las opciones comunes a la TUI y al daemon.
+func registerFlags(fs *flag.FlagSet, cfg *Config) {
+	fs.StringVar(&cfg.URL, "url", "", "URL de Plex (o PLEX_URL; por defecto http://127.0.0.1:32400)")
+	fs.StringVar(&cfg.Token, "token", "", "X-Plex-Token (mejor PLEX_TOKEN; se autodetecta en el servidor local)")
+	fs.StringVar(&cfg.NaviURL, "navidrome-url", "", "URL de Navidrome (o NAVIDROME_URL); activa su monitorización")
+	fs.StringVar(&cfg.DataDir, "data-dir", "", "directorio del historial (o PLEXMON_DATA)")
+	fs.StringVar(&cfg.ConfigPath, "config", "", "fichero de configuración plexmon.json")
+	fs.DurationVar(&cfg.Interval, "interval", 0, "intervalo de sondeo (por defecto 2s)")
+}
+
+// resolve combina opciones, variables de entorno y fichero de configuración
+// (prioridad: opción > entorno > fichero > valor por defecto).
+func resolve(cfg *Config, needToken bool) error {
+	fc, path, err := loadFileCfg(cfg.ConfigPath)
+	if err != nil {
+		return err
+	}
+	cfg.ConfigFile = path
+	cfg.URL = firstNonEmpty(cfg.URL, os.Getenv("PLEX_URL"), fc.Plex.URL, "http://127.0.0.1:32400")
+	cfg.Token = firstNonEmpty(cfg.Token, os.Getenv("PLEX_TOKEN"), fc.Plex.Token)
+	if cfg.Token != "" {
+		cfg.TokenSrc = "config"
+	} else if needToken {
+		cfg.Token, cfg.TokenSrc = findLocalToken()
+	}
+	cfg.NaviURL = firstNonEmpty(cfg.NaviURL, os.Getenv("NAVIDROME_URL"), fc.Navidrome.URL)
+	cfg.NaviUser = firstNonEmpty(cfg.NaviUser, os.Getenv("NAVIDROME_USER"), fc.Navidrome.User)
+	cfg.NaviPass = firstNonEmpty(cfg.NaviPass, os.Getenv("NAVIDROME_PASSWORD"), fc.Navidrome.Password)
+	cfg.DataDir = firstNonEmpty(cfg.DataDir, os.Getenv("PLEXMON_DATA"), fc.DataDir)
+	if cfg.Retention = fc.RetentionDays; cfg.Retention == 0 {
+		cfg.Retention = 365
+	}
+	if cfg.Interval == 0 && fc.IntervalS > 0 {
+		cfg.Interval = time.Duration(fc.IntervalS * float64(time.Second))
+	}
+	if cfg.Interval == 0 {
+		cfg.Interval = 2 * time.Second
+	}
+	cfg.Interval = max(cfg.Interval, 500*time.Millisecond)
+	u, err := url.Parse(cfg.URL)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("URL no válida: %s", cfg.URL)
+	}
+	cfg.Port = 32400
+	if p, err := strconv.Atoi(u.Port()); err == nil {
+		cfg.Port = p
+	} else if u.Scheme == "https" {
+		cfg.Port = 443
+	}
+	return nil
+}
+
+func buildSources(cfg Config) []Source {
+	if cfg.Demo {
+		return []Source{NewDemoSource(), NewDemoNavidrome()}
+	}
+	srcs := []Source{NewPlexSource(cfg.URL, cfg.Token, cfg.Port)}
+	if cfg.NaviURL != "" {
+		srcs = append(srcs, NewNavidromeSource(cfg.NaviURL, cfg.NaviUser, cfg.NaviPass))
+	}
+	return srcs
+}
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "daemon" {
+		fs := flag.NewFlagSet("daemon", flag.ExitOnError)
+		var cfg Config
+		registerFlags(fs, &cfg)
+		fs.BoolVar(&cfg.Demo, "demo", false, "datos sintéticos (para probar el historial)")
+		_ = fs.Parse(os.Args[2:])
+		if err := resolve(&cfg, true); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		if err := runDaemon(cfg, buildSources(cfg)); err != nil {
+			fmt.Fprintln(os.Stderr, "plexmon daemon:", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	var cfg Config
-	showVer := flag.Bool("version", false, "muestra la versión")
-	flag.StringVar(&cfg.URL, "url", envOr("PLEX_URL", "http://127.0.0.1:32400"), "URL del servidor Plex (o PLEX_URL)")
-	flag.StringVar(&cfg.Token, "token", "", "X-Plex-Token (mejor usar PLEX_TOKEN; se autodetecta en el servidor local)")
-	flag.DurationVar(&cfg.Interval, "interval", 2*time.Second, "intervalo de sondeo")
+	registerFlags(flag.CommandLine, &cfg)
 	flag.StringVar(&cfg.Theme, "theme", envOr("PLEX_THEME", ""), "tema de colores (por defecto oscuro): auto, turbo, xterm256, ansi, ambar, verde, oscuro")
 	listThemes := flag.Bool("list-themes", false, "lista los temas y sale")
+	showVer := flag.Bool("version", false, "muestra la versión")
 	flag.BoolVar(&cfg.Demo, "demo", false, "datos sintéticos, sin servidor Plex")
+	flag.Usage = func() {
+		fmt.Fprintf(flag.CommandLine.Output(), "Uso: plexmon [opciones]\n     plexmon daemon [opciones]   (registra el historial sin interfaz)\n\n")
+		flag.PrintDefaults()
+	}
 	flag.Parse()
 	if *showVer {
 		fmt.Println("plexmon", version, runtime.GOOS+"/"+runtime.GOARCH)
@@ -95,33 +184,12 @@ func main() {
 		fmt.Println("\nColores propios: ", cfgPath())
 		return
 	}
-	if cfg.Interval < 500*time.Millisecond {
-		cfg.Interval = 500 * time.Millisecond
-	}
-	if cfg.Token == "" {
-		cfg.Token = os.Getenv("PLEX_TOKEN")
-	}
-	if cfg.Token == "" && !cfg.Demo {
-		cfg.Token, cfg.TokenSrc = findLocalToken()
-	}
-	u, err := url.Parse(cfg.URL)
-	if err != nil || u.Host == "" {
-		fmt.Fprintln(os.Stderr, "URL no válida:", cfg.URL)
+	if err := resolve(&cfg, !cfg.Demo); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	cfg.Port = 32400
-	if p, err := strconv.Atoi(u.Port()); err == nil {
-		cfg.Port = p
-	} else if u.Scheme == "https" {
-		cfg.Port = 443
-	}
-
-	var src Source
 	if cfg.Demo {
-		src = NewDemoSource()
 		cfg.URL = "(modo demo)"
-	} else {
-		src = NewPlexSource(cfg.URL, cfg.Token, cfg.Port)
 	}
 
 	s, err := tcell.NewScreen()
@@ -136,6 +204,6 @@ func main() {
 	s.EnableMouse()
 	s.SetTitle("Plex Monitor")
 	app := newApp(s, cfg)
-	app.run(src)
+	app.run(buildSources(cfg))
 	s.Fini()
 }

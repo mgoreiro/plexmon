@@ -11,8 +11,8 @@ Un solo binario estático, sin dependencias.
 | Ventana | Contenido |
 |---|---|
 | Servidor | nombre, versión, latencia, nº de streams, tasa LAN/WAN actual, pico y total transferido |
-| Sesiones activas | usuario, contenido, estado, modo (directo / dir.stream / transcode), cliente, IP, Mb/s, progreso |
-| Tráfico | gráfica apilada LAN/WAN por segundo (escala temporal con `+` / `-`) |
+| Sesiones activas | Plex y Navidrome: usuario, contenido, estado, modo (directo / dir.stream / transcode), cliente, IP, Mb/s, progreso |
+| Tráfico | gráfica apilada LAN/WAN; ventanas de 1 min a 30 días (`1`-`9`, `0`, `d`, `m`, `+`/`-`) y filtro por servicio (`s`) |
 | Conexiones TCP | conexiones establecidas contra el puerto de Plex, tipo LAN/WAN, cliente, duración y tasa |
 
 ## Descarga
@@ -39,7 +39,7 @@ Solo se lee en esta máquina y se envía únicamente al servidor configurado, en
 
 ## Teclas
 
-`Tab`/`F6` cambiar ventana · `↑ ↓ PgUp PgDn` selección · `F5` ampliar · `+`/`-` escala de la gráfica ·
+`Tab`/`F6` cambiar ventana · `↑ ↓ PgUp PgDn` selección · `F5` ampliar · `1`-`9` `0` `d` `m` `+`/`-` ventana de la gráfica · `s` servicio ·
 `F2` pausa · `F3` refrescar · `F10` o `Alt+letra` menús · `Alt-X` / `q` / `Ctrl-C` salir. Ratón soportado.
 En macOS Terminal, active «Usar Option como tecla Meta» para `Alt`, o use `F10`.
 
@@ -50,6 +50,49 @@ En macOS Terminal, active «Usar Option como tecla Meta» para `Alt`, o use `F10
   se estima sumando el bitrate de las sesiones (la cabecera de la gráfica indica la fuente).
 - Conexiones: `ss -tin` en Linux (con bytes por socket, así que hay tasa por conexión) y `netstat -an -p tcp`
   en macOS (sin contadores por conexión sin privilegios: la tasa aparece como `n/d`). No requiere root.
+
+## Navidrome
+
+Se activa indicando su URL (`--navidrome-url`, `NAVIDROME_URL` o `plexmon.json`). Las sesiones salen de la API
+Subsonic `getNowPlaying`; hace falta un usuario y contraseña (`NAVIDROME_USER` / `NAVIDROME_PASSWORD` o `plexmon.json`).
+La contraseña no se envía: se usa autenticación por token (`md5(contraseña+salt)`). Sin credenciales solo se
+muestran las conexiones TCP al puerto. El tráfico es exacto en Linux (contadores por socket); en macOS se estima
+con el bitrate de las reproducciones, repartido entre las conexiones LAN/WAN abiertas (la cabecera de la gráfica
+indica la fuente: `conexiones` o `estimado`).
+
+## Historial y daemon
+
+`plexmon daemon` sondea Plex y Navidrome sin interfaz y guarda el tráfico agregado por minuto en
+`traffic-AAAA-MM-DD.csv` (UTC; columnas `minuto_unix,servicio,bytes_lan,bytes_wan,pico_bytes_s,max_streams`).
+La TUI lo lee para las ventanas de más de 3 horas (6 h, 12 h, 24 h, 7 d, 30 d). Sin daemon esas ventanas solo
+muestran lo acumulado mientras la TUI está abierta. Retención: 365 días (`retention_days`).
+
+**Configuración** (`plexmon.json`, la lee el daemon y la TUI): `--config`, `$PLEXMON_CONFIG`, `/etc/plexmon/plexmon.json`
+o `~/.config/plexmon/plexmon.json` (`~/Library/Application Support/plexmon/` en macOS). Ver `contrib/plexmon.json.example`.
+Contiene credenciales: `chmod 600` (o `640` con el grupo del servicio).
+
+**Linux (systemd)**
+
+```sh
+sudo install -m 755 plexmon /usr/local/bin/plexmon
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin plexmon
+sudo install -d -m 750 -o root -g plexmon /etc/plexmon
+sudo install -m 640 -o root -g plexmon contrib/plexmon.json.example /etc/plexmon/plexmon.json   # editar token y credenciales
+sudo install -m 644 contrib/plexmon.service /etc/systemd/system/plexmon.service
+sudo systemctl daemon-reload && sudo systemctl enable --now plexmon
+journalctl -u plexmon -f
+```
+
+**macOS (launchd, como agente del usuario)**
+
+```sh
+sudo install -m 755 plexmon /usr/local/bin/plexmon
+mkdir -p ~/Library/LaunchAgents && cp contrib/es.mgoreiro.plexmon.plist ~/Library/LaunchAgents/
+launchctl load ~/Library/LaunchAgents/es.mgoreiro.plexmon.plist
+```
+
+Como agente del usuario puede autodetectar el token de Plex; como demonio del sistema (root) debe ponerse en la configuración.
+El historial queda en `~/Library/Application Support/plexmon/data`. Con `--data-dir` o `PLEXMON_DATA` se cambia la ruta.
 
 ## Compilar
 

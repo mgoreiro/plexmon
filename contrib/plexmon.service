@@ -1,0 +1,24 @@
+# Servicio systemd de plexmon (Linux). Instalación: ver README.md, sección «Daemon».
+[Unit]
+Description=Plex Monitor - historial de trafico de Plex y Navidrome
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=plexmon
+ExecStart=/usr/local/bin/plexmon daemon
+Restart=on-failure
+RestartSec=10
+Environment=PLEXMON_CONFIG=/etc/plexmon/plexmon.json
+Environment=PLEXMON_DATA=/var/lib/plexmon
+# /var/lib/plexmon legible por cualquier usuario (la TUI lee el historial de ahi)
+StateDirectory=plexmon
+StateDirectoryMode=0755
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -22,7 +22,7 @@ var licenseText string
 
 const appDesc = "Monitor en tiempo real para Plex Media Server. Muestra el estado del servidor, " +
 	"las reproducciones activas (usuario, cliente, modo directo o transcodificado, bitrate y progreso), " +
-	"las conexiones TCP al puerto de Plex y una gráfica del tráfico LAN/WAN con ventanas de 1 minuto a 3 horas. " +
+	"las conexiones TCP al puerto de Plex y una gráfica del tráfico LAN/WAN con ventanas de 1 minuto a 30 días (historial persistente con el daemon). Monitoriza también Navidrome. " +
 	"Funciona en macOS (Intel y ARM) y Linux, en un único binario sin dependencias."
 
 const licenseNotice = "Software libre: puede redistribuirlo y modificarlo según los términos de la " +
@@ -32,7 +32,8 @@ var keyLines = []string{
 	"Tab / F6      cambiar de ventana",
 	"↑ ↓ PgUp PgDn mover selección",
 	"F5            ampliar / restaurar",
-	"1-7 / + / -   ventana de la gráfica (1 min - 3 h)",
+	"1-9 0 d m +-  ventana de la gráfica (1 min - 30 d)",
+	"s             servicio en la gráfica (Plex / Navidrome)",
 	"F2  pausar    F3  refrescar ahora",
 	"F8  tema      F10 menú",
 	"Alt-X / q     salir",
