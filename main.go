@@ -19,7 +19,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
-const version = "0.3.0"
+const version = "0.3.1"
 
 type Config struct {
 	URL        string
@@ -50,23 +50,63 @@ var reToken = regexp.MustCompile(`PlexOnlineToken="([^"]+)"`)
 
 // findLocalToken busca el token en el Preferences.xml del propio servidor
 // (solo lectura, solo en esta máquina; el token nunca se muestra ni se envía a otro host).
+// userHomes lista los directorios personales donde puede estar Plex: el propio, el de quien ejecutó
+// sudo (SUDO_USER) y los demás usuarios del equipo. Hace falta porque como root $HOME es /root o
+// /var/root y el servidor de Plex suele pertenecer a otro usuario.
+func userHomes() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		if p != "" && !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	if h, err := os.UserHomeDir(); err == nil {
+		add(h)
+	}
+	if u := os.Getenv("SUDO_USER"); u != "" && !strings.ContainsAny(u, "/\\") {
+		add(filepath.Join(map[bool]string{true: "/Users", false: "/home"}[runtime.GOOS == "darwin"], u))
+	}
+	for _, base := range []string{"/Users", "/home"} {
+		ents, _ := os.ReadDir(base)
+		for _, e := range ents {
+			if e.IsDir() && e.Name() != "Shared" && !strings.HasPrefix(e.Name(), ".") {
+				add(filepath.Join(base, e.Name()))
+			}
+		}
+	}
+	return out
+}
+
 func findLocalToken() (token, src string) {
-	home, _ := os.UserHomeDir()
 	const rel = "Plex Media Server/Preferences.xml"
-	cands := []string{
-		filepath.Join(home, "Library/Application Support", rel),
-		"/var/lib/plexmediaserver/Library/Application Support/" + rel,
-		"/var/snap/plexmediaserver/common/Library/Application Support/" + rel,
-		filepath.Join(home, ".local/share/plex", rel),
-	}
+	homes := userHomes()
+	var cands []string
 	if d := os.Getenv("PLEX_MEDIA_SERVER_APPLICATION_SUPPORT_DIR"); d != "" {
-		cands = append([]string{filepath.Join(d, rel)}, cands...)
+		cands = append(cands, filepath.Join(d, rel))
 	}
+	for _, h := range homes {
+		cands = append(cands, filepath.Join(h, "Library/Application Support", rel), filepath.Join(h, ".local/share/plex", rel))
+	}
+	cands = append(cands,
+		"/var/lib/plexmediaserver/Library/Application Support/"+rel,
+		"/var/lib/plex/"+rel,
+		"/var/snap/plexmediaserver/common/Library/Application Support/"+rel,
+		"/config/Library/Application Support/"+rel, // contenedores (linuxserver, plexinc)
+	)
 	if runtime.GOOS == "darwin" {
-		// En macOS las preferencias viven en un plist (posiblemente binario).
-		out, err := exec.Command("defaults", "read", "com.plexapp.plexmediaserver", "PlexOnlineToken").Output()
-		if t := strings.TrimSpace(string(out)); err == nil && t != "" {
-			return t, "com.plexapp.plexmediaserver (defaults)"
+		// En macOS las preferencias viven en un plist (posiblemente binario) del usuario que ejecuta Plex.
+		const dom = "com.plexapp.plexmediaserver"
+		doms := []string{dom}
+		for _, h := range homes {
+			doms = append(doms, filepath.Join(h, "Library/Preferences", dom))
+		}
+		for _, d := range doms {
+			out, err := exec.Command("defaults", "read", d, "PlexOnlineToken").Output()
+			if t := strings.TrimSpace(string(out)); err == nil && t != "" {
+				return t, d + " (defaults)"
+			}
 		}
 	}
 	for _, p := range cands {

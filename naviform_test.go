@@ -286,3 +286,23 @@ func TestNaviDialogsSmallTerminal(t *testing.T) {
 		fmt.Print(dump(s))
 	}
 }
+
+func TestFindLocalTokenFromSupportDir(t *testing.T) {
+	isolate(t)
+	d := t.TempDir()
+	os.MkdirAll(filepath.Join(d, "Plex Media Server"), 0o755)
+	os.WriteFile(filepath.Join(d, "Plex Media Server", "Preferences.xml"), []byte(`<Preferences PlexOnlineToken="abc123XYZ" />`), 0o600)
+	t.Setenv("PLEX_MEDIA_SERVER_APPLICATION_SUPPORT_DIR", d)
+	if tok, src := findLocalToken(); tok != "abc123XYZ" || src == "" {
+		t.Errorf("token=%q src=%q", tok, src)
+	}
+	found := false
+	for _, h := range userHomes() {
+		if h == os.Getenv("HOME") || h == os.Getenv("USERPROFILE") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("userHomes debe incluir el home actual: %v", userHomes())
+	}
+}
