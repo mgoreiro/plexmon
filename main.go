@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -19,7 +20,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
-const version = "0.3.1"
+const version = "0.4.0-rc1"
 
 type Config struct {
 	URL        string
@@ -246,7 +247,41 @@ func main() {
 	}
 	s.EnableMouse()
 	s.SetTitle("Plex Monitor")
-	app := newApp(s, cfg)
-	app.run(buildSources(cfg))
+	guard(s, func() {
+		app := newApp(s, cfg)
+		app.run(buildSources(cfg))
+	})
 	s.Fini()
+}
+
+// guard ejecuta la interfaz y, si hay un pánico, restaura el terminal antes de informar del error
+// (si no, la pantalla quedaría en blanco y sin traza) y guarda la traza en un fichero.
+func guard(s tcell.Screen, f func()) {
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	go watch(stopWatch, func(dump string) {
+		s.Fini()
+		fmt.Fprintln(os.Stderr, "plexmon: la interfaz se ha quedado bloqueada; estado de las tareas:\n\n"+dump)
+		if p := crashLogPath(); p != "" {
+			fmt.Fprintln(os.Stderr, "Traza guardada en", p)
+		}
+		os.Exit(4)
+	})
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		s.Fini()
+		msg := fmt.Sprintf("plexmon %s (%s/%s): error interno: %v\n\n%s", version, runtime.GOOS, runtime.GOARCH, r, debug.Stack())
+		fmt.Fprintln(os.Stderr, msg)
+		if d, err := os.UserCacheDir(); err == nil {
+			p := filepath.Join(d, "plexmon", "crash.log")
+			if os.MkdirAll(filepath.Dir(p), 0o700) == nil && os.WriteFile(p, []byte(msg), 0o600) == nil {
+				fmt.Fprintln(os.Stderr, "Traza guardada en", p)
+			}
+		}
+		os.Exit(3)
+	}()
+	f()
 }

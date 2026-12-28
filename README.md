@@ -40,7 +40,7 @@ Solo se lee en esta máquina y se envía únicamente al servidor configurado, en
 ## Teclas
 
 `Tab`/`F6` cambiar ventana · `↑ ↓ PgUp PgDn` selección · `F5` ampliar · `1`-`9` `0` `d` `m` `+`/`-` ventana de la gráfica · `s` servicio ·
-`F2` pausa · `F3` refrescar · `F9` Navidrome · `F10` o `Alt+letra` menús · `Alt-X` / `q` / `Ctrl-C` salir. Ratón soportado.
+`F2` pausa · `F3` refrescar · `F4` daemon · `F7` Telegram · `F9` Navidrome · `F10` o `Alt+letra` menús · `Alt-X` / `q` / `Ctrl-C` salir. Ratón soportado.
 En macOS Terminal, active «Usar Option como tecla Meta» para `Alt`, o use `F10`.
 
 ## De dónde salen los datos
@@ -53,7 +53,7 @@ En macOS Terminal, active «Usar Option como tecla Meta» para `Alt`, o use `F10
 
 ## Navidrome
 
-**Desde la TUI:** `F9` (o Archivo → Navidrome...) abre un formulario con URL, usuario y contraseña (enmascarada).
+**Desde la TUI:** `F9` (o Configuración → Navidrome...) abre un formulario con URL, usuario y contraseña (enmascarada).
 «Probar» comprueba la conexión y las credenciales; «Guardar» lo escribe en `plexmon.json` (conservando el resto de
 campos, permisos 600) y lo aplica al instante, sin reiniciar. Una URL vacía desactiva Navidrome. Si no puede escribir
 en el fichero cargado (p. ej. `/etc/plexmon/`), guarda en el del usuario y lo avisa (el daemon del sistema no lo leerá).
@@ -102,6 +102,29 @@ Descomprima el paquete y ejecute, desde su carpeta:
 **Instalación manual** (alternativa): copie `contrib/plexmon.service` (Linux) o `contrib/es.mgoreiro.plexmon.plist` (macOS)
 a su sitio, cree `plexmon.json` a partir de `contrib/plexmon.json.example` (con permisos 600/640) y habilite el servicio.
 Como demonio del sistema en macOS (root) el token de Plex debe ir en la configuración. `--data-dir` o `PLEXMON_DATA` cambian la ruta del historial.
+
+## Configuración y control del daemon desde la TUI
+
+El menú **Configuración** reúne tres diálogos:
+
+- **Navidrome…** (`F9`): URL, usuario y contraseña; se aplica al instante (ver sección Navidrome).
+- **Telegram…** (`F7`): token del bot (enmascarado), Chat IDs e informes programados en una línea
+  (`08:00 24h grafica; lun 09:00 7d; cada 6h`). «Probar» valida el token y envía un mensaje de prueba a cada chat.
+  Se guarda en la sección `telegram` de `plexmon.json`; el bot vive en el daemon, así que hay que **reiniciarlo** para aplicarlo.
+  La TUI muestra, no obstante, lo que hay en el fichero (no un token que solo esté en `PLEXMON_TELEGRAM_TOKEN`).
+- **Daemon…** (`F4`): estado (en ejecución/parado, pid, desde cuándo, servicios, estado del bot de Telegram y problemas) y botones
+  Iniciar / Parar / Reiniciar / Actualizar. La ventana Servidor muestra también una línea `Daemon` (con terminales altos).
+
+Cómo controla el daemon, según cómo esté instalado:
+
+| Sistema | Instalado con `install-daemon.sh` | Sin instalar |
+|---|---|---|
+| macOS | `launchctl` (bootstrap / bootout / kickstart) sobre el LaunchAgent del usuario | lanza `plexmon daemon` como proceso independiente (log en `plexmon-daemon.log`) y lo para con SIGTERM |
+| Linux | `systemctl start/stop/restart plexmon`; si no eres root usa `sudo -n` y, si pide contraseña, te muestra el comando exacto para ejecutarlo en una terminal | igual que macOS |
+
+El daemon escribe `daemon.json` (sin secretos, legible por todos) en su directorio de datos cada 10 s; de ahí sale la información
+detallada. Si en Linux el `plexmon.json` del sistema pertenece a root, la TUI guarda en el del usuario y lo avisa
+(el daemon del sistema no lo leerá): ejecuta la TUI con `sudo` para editar el fichero del sistema.
 
 ## Bot de Telegram (solo en modo daemon)
 

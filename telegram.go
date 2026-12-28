@@ -25,6 +25,8 @@ type TelegramCfg struct {
 	Reports []ReportSpec `json:"reports"`
 }
 
+var telegramAPI = "https://api.telegram.org" // sustituible en los tests
+
 // Bot atiende los comandos de Telegram y envía los informes programados.
 type Bot struct {
 	token   string
@@ -37,13 +39,27 @@ type Bot struct {
 	lastErr string
 	mu      sync.Mutex
 	unauthd map[int64]time.Time
+	state   string
+}
+
+// Status resume el estado del bot para daemon.json.
+func (b *Bot) Status() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.state
+}
+
+func (b *Bot) setState(s string) {
+	b.mu.Lock()
+	b.state = s
+	b.mu.Unlock()
 }
 
 func NewBot(tc TelegramCfg, store *Store, order []string) (*Bot, error) {
 	if strings.TrimSpace(tc.Token) == "" {
 		return nil, fmt.Errorf("falta el token del bot")
 	}
-	b := &Bot{token: strings.TrimSpace(tc.Token), api: "https://api.telegram.org", chats: map[int64]bool{},
+	b := &Bot{token: strings.TrimSpace(tc.Token), api: telegramAPI, chats: map[int64]bool{},
 		store: store, order: order, hc: &http.Client{Timeout: 45 * time.Second}, unauthd: map[int64]time.Time{}}
 	for _, id := range tc.ChatIDs {
 		b.chats[id] = true
@@ -304,7 +320,9 @@ func (b *Bot) Run(stop <-chan struct{}) {
 	}
 	if err := b.call("getMe", url.Values{}, &me); err != nil {
 		log.Printf("telegram: no se pudo validar el bot (se reintentará): %v", err)
+		b.setState("sin conexión con Telegram: " + err.Error())
 	} else {
+		b.setState(fmt.Sprintf("activo @%s, %d chat(s), %d informe(s)", me.Username, len(b.chats), len(b.sched)))
 		log.Printf("telegram: bot @%s activo, %d chat(s) autorizado(s), %d informe(s) programado(s)", me.Username, len(b.chats), len(b.sched))
 	}
 	if len(b.chats) == 0 {

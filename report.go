@@ -215,3 +215,83 @@ const botHelp = `🤖 <b>Plex Monitor</b>
 
 Períodos: <code>1h</code> <code>24h</code> <code>7d</code> <code>30d</code> <code>90m</code> <code>hoy</code> <code>semana</code> <code>mes</code>
 Ejemplos: <code>/resumen 7d</code> · <code>/grafica plex 6h</code>`
+
+// ---- Texto editable de los informes (formulario de la TUI) ----
+//
+// Formato: "08:00 24h grafica; lun 09:00 7d; cada 6h".  Cada informe es: horario [período] [grafica].
+
+func isChartWord(s string) bool {
+	switch strings.ToLower(s) {
+	case "grafica", "gráfica", "graf", "g", "+g", "charts", "chart":
+		return true
+	}
+	return false
+}
+
+// formatReports convierte los informes a una línea editable.
+func formatReports(rs []ReportSpec) string {
+	var parts []string
+	for _, r := range rs {
+		p := r.Schedule
+		if r.Window != "" {
+			p += " " + r.Window
+		}
+		if r.Charts {
+			p += " grafica"
+		}
+		parts = append(parts, p)
+	}
+	return strings.Join(parts, "; ")
+}
+
+// parseReports interpreta la línea del formulario y valida cada informe.
+func parseReports(s string) ([]ReportSpec, error) {
+	var out []ReportSpec
+	for _, part := range strings.Split(s, ";") {
+		f := strings.Fields(part)
+		if len(f) == 0 {
+			continue
+		}
+		n := 1
+		if len(f) > 1 && !reClock.MatchString(f[0]) {
+			n = 2 // "lun 09:00" o "cada 6h"
+		}
+		spec := ReportSpec{Schedule: strings.Join(f[:n], " ")}
+		for _, w := range f[n:] {
+			switch {
+			case isChartWord(w):
+				spec.Charts = true
+			case spec.Window == "":
+				spec.Window = w
+			default:
+				return nil, fmt.Errorf("informe %q: sobra %q", strings.TrimSpace(part), w)
+			}
+		}
+		if _, err := parseSchedule(spec); err != nil {
+			return nil, fmt.Errorf("informe %q: %w", strings.TrimSpace(part), err)
+		}
+		out = append(out, spec)
+	}
+	return out, nil
+}
+
+// parseChatIDs admite ids separados por comas, espacios o punto y coma. Los grupos son negativos.
+func parseChatIDs(s string) ([]int64, error) {
+	var out []int64
+	for _, w := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == ' ' }) {
+		id, err := strconv.ParseInt(w, 10, 64)
+		if err != nil || id == 0 {
+			return nil, fmt.Errorf("id de chat no válido: %q (debe ser numérico; escriba /id al bot)", w)
+		}
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+func formatChatIDs(ids []int64) string {
+	var p []string
+	for _, id := range ids {
+		p = append(p, strconv.FormatInt(id, 10))
+	}
+	return strings.Join(p, ", ")
+}

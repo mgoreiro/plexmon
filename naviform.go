@@ -15,6 +15,7 @@ import (
 
 // naviForm: formulario de configuración de Navidrome (URL, usuario, contraseña).
 type naviForm struct {
+	kind   int // 0 Navidrome, 1 Telegram
 	vals   [3][]rune
 	focus  int // 0-2 campos, 3 Probar, 4 Guardar, 5 Cancelar
 	msg    string
@@ -73,6 +74,10 @@ func (f *naviForm) fields() (u, user, pass string) {
 
 func (a *App) formTest() {
 	f := a.form
+	if f.kind == 1 {
+		a.tgTest()
+		return
+	}
 	u, user, pass := f.fields()
 	nu, err := cleanNaviURL(u)
 	if err != nil || nu == "" {
@@ -88,6 +93,10 @@ func (a *App) formTest() {
 
 func (a *App) formSave() {
 	f := a.form
+	if f.kind == 1 {
+		a.tgSave()
+		return
+	}
 	u, user, pass := f.fields()
 	nu, err := cleanNaviURL(u)
 	if err != nil {
@@ -194,10 +203,23 @@ func (a *App) drawNaviForm(c *canvas) {
 	if f == nil {
 		return
 	}
-	w, h := min(66, a.W-2), 14
-	r := a.dialogBox(c, w, h, "Configurar Navidrome")
+	title := "Configurar Navidrome"
 	labels := []string{"URL", "Usuario", "Contraseña"}
-	fx, fw := r.x+15, w-15-3
+	masked := 2
+	hints := []string{"Tab: campo · Intro: guardar · Esc: salir · vacía = desactivar"}
+	w, h := min(66, a.W-2), 14
+	if f.kind == 1 {
+		title = "Configurar bot de Telegram"
+		labels = []string{"Token del bot", "Chat IDs", "Informes"}
+		masked = 0
+		hints = []string{"Informes: horario [período] [grafica]; separados por ;",
+			"Ej.: 08:00 24h grafica; lun 09:00 7d; cada 6h",
+			"Tab: campo · Intro: guardar · Esc: salir · /id al bot da el Chat ID"}
+		w, h = min(78, a.W-2), 17
+	}
+	r := a.dialogBox(c, w, h, title)
+	lw := 16
+	fx, fw := r.x+3+lw, w-3-lw-3
 	for i, l := range labels {
 		y := r.y + 2 + i*2
 		c.str(r.x+3, y, l, stDlg)
@@ -207,7 +229,7 @@ func (a *App) drawNaviForm(c *canvas) {
 		}
 		c.fill(rect{fx, y, fw, 1}, ' ', st)
 		txt := f.vals[i]
-		if i == 2 {
+		if i == masked {
 			txt = []rune(strings.Repeat("*", len(txt)))
 		}
 		if len(txt) > fw-1 {
@@ -228,11 +250,14 @@ func (a *App) drawNaviForm(c *canvas) {
 			c.str(r.x+3, r.y+8+i, l, msgSt)
 		}
 	}
-	c.strMax(r.x+3, r.y+10, w-6, "Tab: campo · Intro: guardar · Esc: salir · vacía = desactivar", sty(cDGray, cLGray), false)
-	a.buttons(c, r, r.y+11, []string{"Probar", "Guardar", "Cancelar"},
+	for i, hl := range hints {
+		c.strMax(r.x+3, r.y+10+i, w-6, hl, sty(cDGray, cLGray), false)
+	}
+	by := r.y + h - 3
+	a.buttons(c, r, by, []string{"Probar", "Guardar", "Cancelar"},
 		[]func(){func() { a.formPress(3) }, func() { a.formPress(4) }, func() { a.formPress(5) }})
 	if f.focus >= 3 && f.focus-3 < len(a.dlgBtns) {
-		c.put(a.dlgBtns[f.focus-3].r.x-1, r.y+11, '►', stDlg.Bold(true))
+		c.put(a.dlgBtns[f.focus-3].r.x-1, by, '►', stDlg.Bold(true))
 	}
 }
 

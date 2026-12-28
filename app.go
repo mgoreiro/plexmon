@@ -73,6 +73,11 @@ type App struct {
 	snapCh     chan Snapshot
 	form       *naviForm
 	flash      string
+	dmn        *daemonDlg
+	dmnSt      DaemonStatus
+	dmnHave    bool
+	dmnBusy    bool
+	dmnAt      time.Time
 	flashUntil time.Time
 	paused     bool
 	started    time.Time
@@ -112,9 +117,14 @@ func newApp(s tcell.Screen, cfg Config) *App {
 		{"~A~rchivo", []menuItem{
 			{label: "~P~ausar / continuar", key: "F2", act: a.togglePause},
 			{label: "~R~efrescar ahora", key: "F3", act: a.refresh},
-			{label: "~N~avidrome...", key: "F9", act: a.openNaviForm},
 			{sep: true},
 			{label: "~S~alir", key: "Alt-X", act: func() { a.quit = true }},
+		}},
+		{"~C~onfiguración", []menuItem{
+			{label: "~N~avidrome...", key: "F9", act: a.openNaviForm},
+			{label: "~T~elegram...", key: "F7", act: a.openTelegramForm},
+			{sep: true},
+			{label: "~D~aemon...", key: "F4", act: a.openDaemonDlg},
 		}},
 		{"~V~entana", []menuItem{
 			{label: "~S~iguiente", key: "F6", act: func() { a.nextWin(1) }},
@@ -482,6 +492,9 @@ func (a *App) layout() {
 	if dh >= 26 {
 		topH = 10
 	}
+	if dh >= 34 {
+		topH = 11 // cabe también la línea del daemon
+	}
 	rest := dh - topH
 	connH := max(5, rest*2/5)
 	graphH := rest - connH
@@ -620,6 +633,10 @@ func (a *App) drawServer(c *canvas, w *Win) {
 		tot += a.trs[sv].TotalLan + a.trs[sv].TotalWan
 	}
 	a.kv(c, x, y+6, "Total", fmt.Sprintf("%s en %s", fmtBytes(tot), fmtDur(time.Since(a.started))), stText)
+	if in.h > 8 {
+		txt, st := a.daemonSummary()
+		a.kv(c, x, y+8, "Daemon", trunc(txt, in.w-12), st)
+	}
 	if in.h > 7 {
 		a.hist.Refresh(1)
 		hs := "sin datos (daemon)"
@@ -1094,6 +1111,8 @@ func (a *App) handle(ev tcell.Event) {
 		a.onKey(e)
 	case *tcell.EventMouse:
 		a.onMouse(e)
+	case *daemonEvent:
+		a.onDaemonEvent(e)
 	case *naviTestEvent:
 		if a.form != nil {
 			a.form.busy, a.form.ok, a.form.msg = false, e.ok, e.msg
@@ -1167,6 +1186,10 @@ func (a *App) onKey(e *tcell.EventKey) {
 		a.nextWin(1)
 	case tcell.KeyBacktab:
 		a.nextWin(-1)
+	case tcell.KeyF4:
+		a.openDaemonDlg()
+	case tcell.KeyF7:
+		a.openTelegramForm()
 	case tcell.KeyF8:
 		a.nextTheme()
 	case tcell.KeyF9:
@@ -1401,9 +1424,17 @@ func fmtSpan(d time.Duration) string {
 func runPoller(src Source, every time.Duration, out chan<- Snapshot, poke <-chan struct{}, stop <-chan struct{}) {
 	t := time.NewTicker(every)
 	defer t.Stop()
+	poll := func() (sn Snapshot) {
+		defer func() { // un fallo al interpretar una respuesta no debe tumbar la interfaz
+			if r := recover(); r != nil {
+				sn = Snapshot{Svc: svcOf(src), At: time.Now(), Err: fmt.Sprintf("error interno al sondear: %v", r)}
+			}
+		}()
+		return src.Poll()
+	}
 	do := func() {
 		select {
-		case out <- src.Poll():
+		case out <- poll():
 		case <-stop:
 		}
 	}
@@ -1447,9 +1478,11 @@ func (a *App) run(srcs []Source) {
 	a.startupChecks()
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
+	beat()
 	a.layout()
 	a.draw()
 	for !a.quit {
+		beat()
 		select {
 		case ev, ok := <-evCh:
 			if !ok {
@@ -1459,6 +1492,7 @@ func (a *App) run(srcs []Source) {
 		case sn := <-snapCh:
 			a.apply(sn)
 		case <-tick.C:
+			a.tickDaemon()
 		}
 		a.layout()
 		a.draw()

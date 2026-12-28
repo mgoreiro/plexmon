@@ -44,16 +44,43 @@ func runDaemon(cfg Config, srcs []Source) error {
 	}
 	store := NewStore(dir, order)
 
+	started := time.Now()
+	tgState := "desactivado"
+	var bot *Bot
 	if cfg.Telegram.Token != "" || len(cfg.Telegram.ChatIDs) > 0 || len(cfg.Telegram.Reports) > 0 {
-		bot, err := NewBot(cfg.Telegram, store, order)
-		if err != nil {
-			log.Printf("AVISO: telegram desactivado: %v", err)
-		} else {
-			wg.Add(1)
-			go func() { defer wg.Done(); bot.Run(stop) }()
+		var berr error
+		if bot, berr = NewBot(cfg.Telegram, store, order); berr != nil {
+			tgState = "error: " + berr.Error()
+			bot = nil
 		}
 	}
+	problems := map[string]string{}
+	writeInfo := func(running bool) {
+		in := DaemonInfo{PID: os.Getpid(), Running: running, Version: version, Started: started, Updated: time.Now(),
+			Services: order, Config: cfg.ConfigFile, Telegram: tgState}
+		if bot != nil {
+			in.Telegram = bot.Status()
+		}
+		for svc, p := range problems {
+			if p != "" {
+				in.Problems = append(in.Problems, svcLabel[svc]+": "+p)
+			}
+		}
+		if err := writeDaemonInfo(dir, in); err != nil {
+			log.Printf("no se pudo escribir %s: %v", infoFile, err)
+		}
+	}
+	defer writeInfo(false)
+	writeInfo(true)
+	infoTick := time.NewTicker(10 * time.Second)
+	defer infoTick.Stop()
 
+	if bot != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); bot.Run(stop) }()
+	} else if tgState != "desactivado" {
+		log.Printf("AVISO: telegram desactivado: %s", tgState)
+	}
 	for _, s := range srcs {
 		go runPoller(s, cfg.Interval, ch, nil, stop)
 	}
@@ -72,12 +99,15 @@ func runDaemon(cfg Config, srcs []Source) error {
 					log.Printf("%s: %s", sn.Svc, sn.Err)
 				}
 				lastErr[sn.Svc] = sn.Err
+				problems[sn.Svc] = sn.Err
 			}
 			if err != nil {
 				log.Printf("error al escribir el historial: %v", err)
 			} else if n > 0 {
 				log.Printf("%s: %d minuto(s) guardados", sn.Svc, n)
 			}
+		case <-infoTick.C:
+			writeInfo(true)
 		case s := <-sig:
 			log.Printf("señal %v: guardando el minuto en curso y saliendo", s)
 			close(stop)

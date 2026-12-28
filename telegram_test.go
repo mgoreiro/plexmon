@@ -28,11 +28,11 @@ func newFakeTG(t *testing.T) *fakeTG {
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if !strings.HasPrefix(r.URL.Path, "/botTOKEN123/") {
+		if !strings.HasPrefix(r.URL.Path, "/bot1:TOKEN123/") {
 			fmt.Fprint(w, `{"ok":false,"description":"Unauthorized"}`)
 			return
 		}
-		switch strings.TrimPrefix(r.URL.Path, "/botTOKEN123/") {
+		switch strings.TrimPrefix(r.URL.Path, "/bot1:TOKEN123/") {
 		case "sendMessage":
 			r.ParseForm()
 			f.texts = append(f.texts, r.PostForm.Get("chat_id")+"|"+r.PostForm.Get("text"))
@@ -78,7 +78,7 @@ func testBot(t *testing.T, f *fakeTG) (*Bot, *Store) {
 		rec.Record(sv, store.trs[sv], 1, true)
 	}
 	store.Ingest(Snapshot{Svc: "plex", Online: true, Version: "1.40", Sessions: []Session{{User: "ana", Title: "Dune <2>", Player: "TV", State: "playing", Mode: "directo", Kbps: 8000}}}, nil)
-	b, err := NewBot(TelegramCfg{Token: "TOKEN123", ChatIDs: []int64{42}, Reports: []ReportSpec{{Schedule: "08:00", Charts: true}}}, store, []string{"plex", "navidrome"})
+	b, err := NewBot(TelegramCfg{Token: "1:TOKEN123", ChatIDs: []int64{42}, Reports: []ReportSpec{{Schedule: "08:00", Charts: true}}}, store, []string{"plex", "navidrome"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -121,6 +121,11 @@ func defaultConfigPath() string {
 // writeNavidromeAt modifica solo el bloque "navidrome" del fichero, conservando el resto
 // (incluidos campos desconocidos). Escritura atómica y permisos 0600.
 func writeNavidromeAt(path, url, user, pass string) error {
+	return writeSectionAt(path, "navidrome", map[string]any{"url": url, "user": user, "password": pass})
+}
+
+// writeSectionAt sustituye una sección de primer nivel de plexmon.json conservando el resto.
+func writeSectionAt(path, key string, val any) error {
 	doc := map[string]any{}
 	if b, err := os.ReadFile(path); err == nil {
 		if err := json.Unmarshal(b, &doc); err != nil {
@@ -129,7 +134,7 @@ func writeNavidromeAt(path, url, user, pass string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	doc["navidrome"] = map[string]any{"url": url, "user": user, "password": pass}
+	doc[key] = val
 	out, _ := json.MarshalIndent(doc, "", "  ")
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -156,14 +161,20 @@ func writeNavidromeAt(path, url, user, pass string) error {
 // saveNavidromeCfg guarda la configuración de Navidrome en el fichero cargado (o en el del usuario
 // si no había ninguno o no se puede escribir). Devuelve la ruta realmente escrita y una nota opcional.
 func saveNavidromeCfg(current, url, user, pass string) (written, note string, err error) {
+	return saveSectionCfg(current, "navidrome", map[string]any{"url": url, "user": user, "password": pass})
+}
+
+// saveSectionCfg guarda una sección en el fichero cargado (o en el del usuario si no había ninguno o
+// no se puede escribir). Devuelve la ruta realmente escrita y una nota opcional.
+func saveSectionCfg(current, key string, val any) (written, note string, err error) {
 	target := firstNonEmpty(current, defaultConfigPath())
 	if target == "" {
 		return "", "", fmt.Errorf("no hay directorio de configuración")
 	}
-	err = writeNavidromeAt(target, url, user, pass)
+	err = writeSectionAt(target, key, val)
 	if err != nil && os.IsPermission(err) {
 		if alt := defaultConfigPath(); alt != "" && alt != target {
-			if err2 := writeNavidromeAt(alt, url, user, pass); err2 == nil {
+			if err2 := writeSectionAt(alt, key, val); err2 == nil {
 				return alt, fmt.Sprintf("sin permiso en %s; guardado en %s (el daemon del sistema no lo leerá)", target, alt), nil
 			}
 		}
