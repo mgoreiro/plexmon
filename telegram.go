@@ -40,6 +40,16 @@ type Bot struct {
 	mu      sync.Mutex
 	unauthd map[int64]time.Time
 	state   string
+
+	smu         sync.Mutex // protege reports, sched y paused
+	reports     []ReportSpec
+	paused      bool
+	fileReports []ReportSpec // programación de plexmon.json (a la que vuelve «Restablecer»)
+	override    bool         // la programación viene de bot-state.json y no de plexmon.json
+	reload      chan struct{}
+	stateDir    string
+	meta        BotMeta
+	drafts      map[int64]*draft
 }
 
 // Status resume el estado del bot para daemon.json.
@@ -60,7 +70,7 @@ func NewBot(tc TelegramCfg, store *Store, order []string) (*Bot, error) {
 		return nil, fmt.Errorf("falta el token del bot")
 	}
 	b := &Bot{token: strings.TrimSpace(tc.Token), api: telegramAPI, chats: map[int64]bool{},
-		store: store, order: order, hc: &http.Client{Timeout: 45 * time.Second}, unauthd: map[int64]time.Time{}}
+		store: store, order: order, hc: &http.Client{Timeout: 45 * time.Second}, unauthd: map[int64]time.Time{}, reload: make(chan struct{}, 1), drafts: map[int64]*draft{}}
 	for _, id := range tc.ChatIDs {
 		b.chats[id] = true
 	}
@@ -70,6 +80,8 @@ func NewBot(tc TelegramCfg, store *Store, order []string) (*Bot, error) {
 			return nil, err
 		}
 		b.sched = append(b.sched, sc)
+		b.reports = append(b.reports, r)
+		b.fileReports = append(b.fileReports, r)
 	}
 	return b, nil
 }
@@ -207,7 +219,13 @@ func (b *Bot) charts(chat int64, svcs []string, window time.Duration, now time.T
 // Handle procesa un mensaje entrante. Devuelve false si el chat no está autorizado.
 func (b *Bot) Handle(chat int64, text string, now time.Time) {
 	f := strings.Fields(text)
-	if len(f) == 0 || !strings.HasPrefix(f[0], "/") {
+	if len(f) == 0 {
+		return
+	}
+	if !strings.HasPrefix(f[0], "/") {
+		if b.chats[chat] {
+			b.draftText(chat, text) // texto libre dentro del asistente de programación
+		}
 		return
 	}
 	cmd := strings.ToLower(strings.SplitN(strings.TrimPrefix(f[0], "/"), "@", 2)[0])
@@ -249,8 +267,13 @@ func (b *Bot) Handle(chat int64, text string, now time.Time) {
 		}
 		return d, true
 	}
+	delete(b.drafts, chat)
 	switch cmd {
-	case "start", "ayuda", "help":
+	case "start", "menu":
+		if err := b.sendKB(chat, mainText, b.mainKB()); err != nil {
+			b.logErr("respuesta: %v", err)
+		}
+	case "ayuda", "help":
 		reply(botHelp)
 	case "resumen", "summary":
 		if w, ok := window(0, 24*time.Hour); ok {
@@ -311,6 +334,16 @@ type tgUpdate struct {
 			ID int64 `json:"id"`
 		} `json:"chat"`
 	} `json:"message"`
+	Callback *struct {
+		ID      string `json:"id"`
+		Data    string `json:"data"`
+		Message *struct {
+			MessageID int64 `json:"message_id"`
+			Chat      struct {
+				ID int64 `json:"id"`
+			} `json:"chat"`
+		} `json:"message"`
+	} `json:"callback_query"`
 }
 
 // Run arranca el sondeo de comandos y el planificador; vuelve cuando se cierra stop.
@@ -322,6 +355,7 @@ func (b *Bot) Run(stop <-chan struct{}) {
 		log.Printf("telegram: no se pudo validar el bot (se reintentará): %v", err)
 		b.setState("sin conexión con Telegram: " + err.Error())
 	} else {
+		b.registerCommands()
 		b.setState(fmt.Sprintf("activo @%s, %d chat(s), %d informe(s)", me.Username, len(b.chats), len(b.sched)))
 		log.Printf("telegram: bot @%s activo, %d chat(s) autorizado(s), %d informe(s) programado(s)", me.Username, len(b.chats), len(b.sched))
 	}
@@ -345,7 +379,7 @@ func (b *Bot) poll(stop <-chan struct{}) {
 		}
 		var ups []tgUpdate
 		err := b.call("getUpdates", url.Values{"offset": {strconv.Itoa(offset)}, "timeout": {"25"},
-			"allowed_updates": {`["message"]`}}, &ups)
+			"allowed_updates": {`["message","callback_query"]`}}, &ups)
 		if err != nil {
 			b.logErr("getUpdates: %v", err)
 			select {
@@ -360,43 +394,14 @@ func (b *Bot) poll(stop <-chan struct{}) {
 		b.mu.Unlock()
 		for _, u := range ups {
 			offset = u.UpdateID + 1
+			if cb := u.Callback; cb != nil && cb.Message != nil {
+				b.HandleCallback(cb.Message.Chat.ID, cb.Message.MessageID, cb.ID, cb.Data, time.Now())
+				continue
+			}
 			if u.Message == nil || time.Unix(u.Message.Date, 0).Before(started.Add(-5*time.Minute)) {
 				continue // órdenes viejas acumuladas mientras el daemon estaba parado
 			}
 			b.Handle(u.Message.Chat.ID, u.Message.Text, time.Now())
-		}
-	}
-}
-
-func (b *Bot) schedule(stop <-chan struct{}) {
-	if len(b.sched) == 0 {
-		<-stop
-		return
-	}
-	next := make([]time.Time, len(b.sched))
-	now := time.Now()
-	for i, s := range b.sched {
-		next[i] = s.next(now)
-	}
-	for {
-		earliest := next[0]
-		for _, t := range next {
-			if t.Before(earliest) {
-				earliest = t
-			}
-		}
-		select {
-		case <-stop:
-			return
-		case <-time.After(time.Until(earliest)):
-		}
-		now = time.Now()
-		for i, s := range b.sched {
-			if now.Before(next[i]) {
-				continue
-			}
-			next[i] = s.next(now)
-			b.runReport(s, now)
 		}
 	}
 }

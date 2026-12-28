@@ -17,10 +17,13 @@ import (
 )
 
 type fakeTG struct {
-	mu     sync.Mutex
-	texts  []string
-	photos [][]byte
-	srv    *httptest.Server
+	mu       sync.Mutex
+	texts    []string
+	photos   [][]byte
+	markups  []string
+	answers  []string
+	commands string
+	srv      *httptest.Server
 }
 
 func newFakeTG(t *testing.T) *fakeTG {
@@ -36,6 +39,7 @@ func newFakeTG(t *testing.T) *fakeTG {
 		case "sendMessage":
 			r.ParseForm()
 			f.texts = append(f.texts, r.PostForm.Get("chat_id")+"|"+r.PostForm.Get("text"))
+			f.markups = append(f.markups, r.PostForm.Get("reply_markup"))
 		case "sendPhoto":
 			r.ParseMultipartForm(8 << 20)
 			fh, _, err := r.FormFile("photo")
@@ -43,6 +47,16 @@ func newFakeTG(t *testing.T) *fakeTG {
 				b, _ := io.ReadAll(fh)
 				f.photos = append(f.photos, b)
 			}
+		case "editMessageText":
+			r.ParseForm()
+			f.texts = append(f.texts, r.PostForm.Get("chat_id")+"|EDIT|"+r.PostForm.Get("text"))
+			f.markups = append(f.markups, r.PostForm.Get("reply_markup"))
+		case "answerCallbackQuery":
+			r.ParseForm()
+			f.answers = append(f.answers, r.PostForm.Get("callback_query_id")+"|"+r.PostForm.Get("text"))
+		case "setMyCommands":
+			r.ParseForm()
+			f.commands = r.PostForm.Get("commands")
 		case "getMe":
 			fmt.Fprint(w, `{"ok":true,"result":{"username":"plexmon_bot"}}`)
 			return

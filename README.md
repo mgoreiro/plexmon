@@ -154,6 +154,18 @@ por defecto el propio período: 24 h, 7 d o el intervalo). `charts: true` adjunt
 **Comandos:** `/resumen [período]` (por defecto 24h) · `/ahora` (tráfico y reproducciones en curso) ·
 `/grafica [plex|navidrome|todos] [período]` (por defecto 6h) · `/id` · `/ayuda`.
 
+**Menú con botones (`/menu`):** pulsa `/menu` (o el botón de menú de Telegram) para manejarlo todo sin escribir comandos:
+📊 Resumen (1h, 6h, 24h, 7d, 30d, hoy) · 📡 Ahora (con botón Actualizar) · 📈 Gráficas por servicio y período ·
+⚙️ Configuración (versión, servicios, intervalo, retención, rutas, chats e informes; **nunca** muestra token ni contraseñas) ·
+⏰ Programación.
+
+**Programar desde Telegram:** en ⏰ Programación puedes ➕ añadir un informe con un asistente (diario / semanal / cada N horas →
+hora o día → período que resume → gráficas sí/no → confirmar; la hora, la duración y el período se pueden elegir con botones o escribir),
+📤 enviarlo ahora, 🗑 borrarlo y ⏸ pausar o ▶️ reanudar todos. Los cambios se aplican al instante, sin reiniciar el daemon.
+Se guardan en `bot-state.json` dentro del directorio de datos (el daemon de Linux no puede escribir en `/etc/plexmon`) y **prevalecen**
+sobre `reports` de plexmon.json mientras exista ese fichero; «↩ Valores del fichero» lo borra y vuelve a plexmon.json.
+El token y los `chat_ids` solo se cambian en plexmon.json (o desde la TUI): por seguridad no se pueden modificar desde el chat.
+
 **Seguridad:** el bot solo atiende a los chats de `chat_ids`; cualquier otro recibe únicamente su propio id (limitado a una respuesta por minuto)
 y no ve ningún dato. El token nunca se escribe en el log. Mantén `plexmon.json` con permisos 600/640. Las gráficas y resúmenes salen de las
 estadísticas de tráfico que ya guarda el daemon, y viajan por Telegram (cifrado en tránsito, no de extremo a extremo): contienen

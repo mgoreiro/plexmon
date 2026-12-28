@@ -52,6 +52,9 @@ func runDaemon(cfg Config, srcs []Source) error {
 		if bot, berr = NewBot(cfg.Telegram, store, order); berr != nil {
 			tgState = "error: " + berr.Error()
 			bot = nil
+		} else {
+			bot.LoadState(dir)
+			bot.meta = BotMeta{Version: version, Interval: cfg.Interval, Retention: cfg.Retention, DataDir: dir, ConfigFile: cfg.ConfigFile, NaviURL: safeURL(cfg.NaviURL), Started: started}
 		}
 	}
 	problems := map[string]string{}
