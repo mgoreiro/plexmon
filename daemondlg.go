@@ -137,7 +137,7 @@ func (a *App) daemonSummary() (string, tcell.Style) {
 }
 
 func (a *App) drawDaemon(c *canvas) {
-	w, h := min(74, a.W-2), 17
+	w, h := min(74, a.W-2), 18
 	r := a.dialogBox(c, w, h, "Daemon")
 	d := a.dmn
 	if d == nil {
@@ -150,6 +150,19 @@ func (a *App) drawDaemon(c *canvas) {
 		row++
 	}
 	dim := sty(cDGray, cLGray)
+	wrapLine := func(k, v string, maxLines int, st tcell.Style) {
+		ls := wrap(v, w-19)
+		for i, l := range ls {
+			if i >= maxLines {
+				break
+			}
+			key := ""
+			if i == 0 {
+				key = k
+			}
+			line(key, l, st)
+		}
+	}
 	if !a.dmnHave {
 		line("Estado", "consultando...", dim)
 	} else {
@@ -169,7 +182,7 @@ func (a *App) drawDaemon(c *canvas) {
 		line("Gestión", mode, stDlg)
 		if s.HaveInfo {
 			line("Versión", s.Info.Version+" · servicios: "+strings.Join(labelsOf(s.Info.Services), ", "), stDlg)
-			line("Telegram", firstNonEmpty(s.Info.Telegram, "-"), stDlg)
+			wrapLine("Telegram", firstNonEmpty(s.Info.Telegram, "-"), 2, stDlg)
 			if len(s.Info.Problems) > 0 {
 				line("Problemas", strings.Join(s.Info.Problems, " · "), sty(cRed, cLGray))
 			}

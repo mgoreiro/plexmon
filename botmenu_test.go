@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -275,5 +276,50 @@ func TestBotCommandsRegistered(t *testing.T) {
 	b.registerCommands()
 	if !strings.Contains(f.commands, `"command":"menu"`) || !strings.Contains(f.commands, "grafica") {
 		t.Errorf("setMyCommands: %s", f.commands)
+	}
+}
+
+func TestBotConnectRetriesAndRegistersCommands(t *testing.T) {
+	f := newFakeTG(t)
+	b, _ := testBot(t, f)
+	old := connectRetry
+	connectRetry = 30 * time.Millisecond
+	defer func() { connectRetry = old }()
+	// primero apunta a un puerto cerrado: sin conexión
+	good := b.api
+	b.api = "http://127.0.0.1:1"
+	stop := make(chan struct{})
+	defer close(stop)
+	go b.connect(stop)
+	time.Sleep(150 * time.Millisecond)
+	st := b.Status()
+	if !strings.HasPrefix(st, "sin conexión con Telegram:") || strings.Contains(st, "TOKEN123") {
+		t.Errorf("estado sin red: %q", st)
+	}
+	// vuelve la red: se conecta solo, registra los comandos y el estado se corrige
+	b.mu.Lock()
+	b.api = good
+	b.mu.Unlock()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && !strings.HasPrefix(b.Status(), "activo") {
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !strings.HasPrefix(b.Status(), "activo @plexmon_bot, 1 chat(s), 1 informe(s)") {
+		t.Errorf("estado tras recuperar la red: %q", b.Status())
+	}
+	f.mu.Lock()
+	cmds := f.commands
+	f.mu.Unlock()
+	if !strings.Contains(cmds, `"command":"menu"`) {
+		t.Errorf("no registró los comandos tras reconectar: %q", cmds)
+	}
+}
+
+func TestNetHint(t *testing.T) {
+	for in, want := range map[string]string{"dial tcp: lookup api.telegram.org: no such host": "DNS", "context deadline exceeded": "cortafuegos",
+		"connection refused": "rechazada", "x509: certificate": "certificado", "otra cosa": ""} {
+		if got := netHint(fmt.Errorf("%s", in)); (want == "" && got != "") || !strings.Contains(got, want) {
+			t.Errorf("%q -> %q", in, got)
+		}
 	}
 }

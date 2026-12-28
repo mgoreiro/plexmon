@@ -25,6 +25,8 @@ type TelegramCfg struct {
 	Reports []ReportSpec `json:"reports"`
 }
 
+var connectRetry = 15 * time.Second
+
 var telegramAPI = "https://api.telegram.org" // sustituible en los tests
 
 // Bot atiende los comandos de Telegram y envía los informes programados.
@@ -39,7 +41,9 @@ type Bot struct {
 	lastErr string
 	mu      sync.Mutex
 	unauthd map[int64]time.Time
-	state   string
+	online  bool
+	user    string
+	netErr  string
 
 	smu         sync.Mutex // protege reports, sched y paused
 	reports     []ReportSpec
@@ -55,14 +59,75 @@ type Bot struct {
 // Status resume el estado del bot para daemon.json.
 func (b *Bot) Status() string {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.state
+	online, user, netErr := b.online, b.user, b.netErr
+	b.mu.Unlock()
+	if !online {
+		return "sin conexión con Telegram: " + netErr
+	}
+	b.smu.Lock()
+	n := len(b.sched)
+	b.smu.Unlock()
+	who := "activo"
+	if user != "" {
+		who += " @" + user
+	}
+	return fmt.Sprintf("%s, %d chat(s), %d informe(s)", who, len(b.chats), n)
 }
 
-func (b *Bot) setState(s string) {
+// setNet registra el resultado de la última comunicación con Telegram.
+func (b *Bot) setNet(err error) {
 	b.mu.Lock()
-	b.state = s
+	b.online, b.netErr = err == nil, ""
+	if err != nil {
+		b.netErr = err.Error()
+	}
 	b.mu.Unlock()
+}
+
+// netHint orienta sobre el motivo más habitual de un fallo de red.
+func netHint(err error) string {
+	s := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(s, "no such host") || strings.Contains(s, "lookup"):
+		return " (¿DNS? el equipo no resuelve api.telegram.org)"
+	case strings.Contains(s, "timeout") || strings.Contains(s, "deadline"):
+		return " (¿cortafuegos o red bloqueando api.telegram.org:443?)"
+	case strings.Contains(s, "refused") || strings.Contains(s, "reset"):
+		return " (conexión rechazada: ¿cortafuegos, proxy o bloqueo del operador?)"
+	case strings.Contains(s, "certificate") || strings.Contains(s, "x509"):
+		return " (error de certificado: ¿reloj del equipo o proxy que intercepta TLS?)"
+	}
+	return ""
+}
+
+// connect valida el bot y registra los comandos del menú; reintenta hasta lograrlo (la red puede no estar
+// lista cuando el servicio arranca con el equipo).
+func (b *Bot) connect(stop <-chan struct{}) {
+	for {
+		var me struct {
+			Username string `json:"username"`
+		}
+		err := b.call("getMe", url.Values{}, &me)
+		b.setNet(err)
+		if err == nil {
+			b.mu.Lock()
+			b.user = me.Username
+			b.mu.Unlock()
+			log.Printf("telegram: bot @%s activo, %d chat(s) autorizado(s), %d informe(s) programado(s)", me.Username, len(b.chats), len(b.sched))
+			if err := b.registerCommands(); err != nil {
+				log.Printf("telegram: no se pudieron registrar los comandos del menú: %v", err)
+			} else {
+				log.Printf("telegram: comandos del menú registrados")
+			}
+			return
+		}
+		b.logErr("sin conexión con Telegram: %v%s", err, netHint(err))
+		select {
+		case <-stop:
+			return
+		case <-time.After(connectRetry):
+		}
+	}
 }
 
 func NewBot(tc TelegramCfg, store *Store, order []string) (*Bot, error) {
@@ -99,7 +164,10 @@ func (b *Bot) call(method string, params url.Values, out any) error {
 }
 
 func (b *Bot) do(method, ctype string, body io.Reader, out any) error {
-	req, err := http.NewRequest("POST", b.api+"/bot"+b.token+"/"+method, body)
+	b.mu.Lock()
+	api := b.api
+	b.mu.Unlock()
+	req, err := http.NewRequest("POST", api+"/bot"+b.token+"/"+method, body)
 	if err != nil {
 		return b.clean(err)
 	}
@@ -348,17 +416,7 @@ type tgUpdate struct {
 
 // Run arranca el sondeo de comandos y el planificador; vuelve cuando se cierra stop.
 func (b *Bot) Run(stop <-chan struct{}) {
-	var me struct {
-		Username string `json:"username"`
-	}
-	if err := b.call("getMe", url.Values{}, &me); err != nil {
-		log.Printf("telegram: no se pudo validar el bot (se reintentará): %v", err)
-		b.setState("sin conexión con Telegram: " + err.Error())
-	} else {
-		b.registerCommands()
-		b.setState(fmt.Sprintf("activo @%s, %d chat(s), %d informe(s)", me.Username, len(b.chats), len(b.sched)))
-		log.Printf("telegram: bot @%s activo, %d chat(s) autorizado(s), %d informe(s) programado(s)", me.Username, len(b.chats), len(b.sched))
-	}
+	go b.connect(stop)
 	if len(b.chats) == 0 {
 		log.Printf("AVISO: telegram sin chat_ids: el bot solo responderá a /id; añada su id a plexmon.json")
 	}
@@ -380,8 +438,9 @@ func (b *Bot) poll(stop <-chan struct{}) {
 		var ups []tgUpdate
 		err := b.call("getUpdates", url.Values{"offset": {strconv.Itoa(offset)}, "timeout": {"25"},
 			"allowed_updates": {`["message","callback_query"]`}}, &ups)
+		b.setNet(err)
 		if err != nil {
-			b.logErr("getUpdates: %v", err)
+			b.logErr("getUpdates: %v%s", err, netHint(err))
 			select {
 			case <-stop:
 				return

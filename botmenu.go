@@ -58,7 +58,7 @@ func (b *Bot) show(chat, msgID int64, text string, k kb) {
 	}
 }
 
-func (b *Bot) registerCommands() {
+func (b *Bot) registerCommands() error {
 	cmds := []map[string]string{
 		{"command": "menu", "description": "Menú del bot"},
 		{"command": "resumen", "description": "Resumen de tráfico"},
@@ -68,7 +68,7 @@ func (b *Bot) registerCommands() {
 		{"command": "ayuda", "description": "Ayuda"},
 	}
 	raw, _ := json.Marshal(cmds)
-	_ = b.call("setMyCommands", url.Values{"commands": {string(raw)}}, nil) // opcional: un fallo no es grave
+	return b.call("setMyCommands", url.Values{"commands": {string(raw)}}, nil)
 }
 
 // ---- Pantallas ----
