@@ -161,6 +161,15 @@ func TestUpdateDialogFlow(t *testing.T) {
 	if b, _ := os.ReadFile(exe); !bytes.Equal(b, bin) {
 		t.Error("ejecutable sin actualizar")
 	}
+	typed := a.upd.latest
+	if typed != "v9.9.9" {
+		t.Errorf("versión instalada = %q", typed)
+	}
+	typeStr(a, "t") // reabrir la TUI con el binario nuevo
+	if !a.reexec || !a.quit {
+		t.Error("T no pide reabrir la TUI")
+	}
+	a.reexec, a.quit = false, false
 	press(a, tcell.KeyEsc)
 	if a.dlg || a.upd != nil {
 		t.Error("Esc no cierra")

@@ -28,13 +28,17 @@ type theme struct {
 
 func pc(n int) tcell.Color { return tcell.PaletteColor(n) }
 
-// mono genera una paleta monocroma (fósforo) a partir de un color base.
+// mono genera una paleta de fósforo a partir de un color base, fijando la luminancia de cada papel para que
+// el texto se lea en todas las combinaciones (ver theme_test.go):
+//   - fondo de ventanas casi negro; fondos de diálogos y menús claros (luminancia 0,45) con texto negro;
+//   - barras de selección más oscuras que el fondo de los menús (0,22) y más claras que el de las ventanas (0,30);
+//   - el rojo de las alertas es un rojo real (un ámbar/verde único no distingue un error de lo normal).
 func mono(r, g, b float64) palette {
-	l := func(f float64) tcell.Color { return rgb(int32(r*f), int32(g*f), int32(b*f)) }
+	l := func(t float64) tcell.Color { return monoLum(r, g, b, t) }
 	return palette{
-		black: l(0), blue: l(0.05), green: l(0.4), cyan: l(0.6), red: l(0.22),
-		lgray: l(0.75), dgray: l(0.3), lblue: l(0.35), lgreen: l(1), lcyan: l(0.9),
-		lred: l(1), yellow: l(0.8), white: l(1),
+		black: rgb(0, 0, 0), blue: l(0.006), green: l(0.22), cyan: l(0.30), red: rgb(120, 0, 0),
+		lgray: l(0.45), dgray: l(0.05), lblue: l(0.10), lgreen: l(1), lcyan: l(0.32),
+		lred: rgb(255, 100, 80), yellow: l(0.38), white: l(1),
 	}
 }
 
@@ -43,10 +47,10 @@ var themes = []theme{
 	{"turbo", "Turbo Vision (24 bits)", palette{
 		rgb(0, 0, 0), rgb(0, 0, 170), rgb(0, 170, 0), rgb(0, 170, 170), rgb(170, 0, 0),
 		rgb(170, 170, 170), rgb(85, 85, 85), rgb(85, 85, 255), rgb(85, 255, 85),
-		rgb(85, 255, 255), rgb(255, 85, 85), rgb(255, 255, 85), rgb(255, 255, 255)}},
+		rgb(85, 255, 255), rgb(255, 105, 105), rgb(255, 255, 85), rgb(255, 255, 255)}},
 	{"xterm256", "Paleta fija xterm-256", palette{
-		pc(16), pc(19), pc(34), pc(37), pc(124), pc(248), pc(240),
-		pc(63), pc(83), pc(87), pc(203), pc(227), pc(231)}},
+		pc(16), pc(19), pc(29), pc(37), pc(124), pc(248), pc(238),
+		pc(63), pc(83), pc(87), pc(210), pc(227), pc(231)}},
 	{"ansi", "ANSI 16 (colores del terminal)", palette{
 		tcell.ColorBlack, tcell.ColorNavy, tcell.ColorGreen, tcell.ColorTeal, tcell.ColorMaroon,
 		tcell.ColorSilver, tcell.ColorGray, tcell.ColorBlue, tcell.ColorLime,
@@ -54,7 +58,7 @@ var themes = []theme{
 	{"ambar", "Fósforo ámbar", mono(255, 176, 0)},
 	{"verde", "Fósforo verde", mono(60, 255, 90)},
 	{"oscuro", "Oscuro moderno", palette{
-		rgb(0, 0, 0), rgb(26, 27, 38), rgb(115, 190, 115), rgb(122, 162, 247), rgb(200, 50, 70),
+		rgb(0, 0, 0), rgb(26, 27, 38), rgb(64, 140, 84), rgb(122, 162, 247), rgb(170, 30, 50),
 		rgb(192, 196, 208), rgb(86, 95, 137), rgb(70, 80, 110), rgb(158, 206, 106),
 		rgb(125, 207, 255), rgb(247, 118, 142), rgb(224, 175, 104), rgb(220, 223, 228)}},
 }
@@ -97,6 +101,7 @@ func (p *palette) slot(name string) *tcell.Color {
 func setPalette(p palette) {
 	cBlack, cBlue, cGreen, cCyan, cRed, cLGray, cDGray = p.black, p.blue, p.green, p.cyan, p.red, p.lgray, p.dgray
 	cLBlue, cLGreen, cLCyan, cLRed, cYellow, cWhite = p.lblue, p.lgreen, p.lcyan, p.lred, p.yellow, p.white
+	resetStyleCache()
 	rebuildStyles()
 }
 

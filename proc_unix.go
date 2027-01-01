@@ -8,6 +8,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 )
 
@@ -23,5 +24,15 @@ func signalTerm(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }
 
 // detach separa el proceso hijo de la TUI (nueva sesión) para que sobreviva a su cierre.
 func detach(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+
+// reexec sustituye este proceso por el ejecutable (ya actualizado) con los mismos argumentos.
+// En Linux, tras reemplazar el fichero, os.Executable añade " (deleted)" a la ruta.
+func reexec() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(strings.TrimSuffix(exe, " (deleted)"), os.Args, os.Environ())
+}
 
 func isRoot() bool { return os.Geteuid() == 0 }

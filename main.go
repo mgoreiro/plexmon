@@ -247,11 +247,17 @@ func main() {
 	}
 	s.EnableMouse()
 	s.SetTitle("Plex Monitor")
+	var app *App
 	guard(s, func() {
-		app := newApp(s, cfg)
+		app = newApp(s, cfg)
 		app.run(buildSources(cfg))
 	})
 	s.Fini()
+	if app != nil && app.reexec { // tras actualizar: vuelve a abrir la TUI con el binario nuevo
+		if err := reexec(); err != nil {
+			fmt.Fprintln(os.Stderr, "no se pudo reabrir plexmon:", err)
+		}
+	}
 }
 
 // guard ejecuta la interfaz y, si hay un pánico, restaura el terminal antes de informar del error

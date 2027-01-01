@@ -13,6 +13,7 @@ import (
 // updateEvent lleva a la interfaz el avance de la búsqueda/instalación desde segundo plano.
 type updateEvent struct {
 	t         time.Time
+	daemonOK  bool // el daemon se reinició bien
 	msg       string
 	ok        bool
 	done      bool // terminó (bien o mal)
@@ -28,6 +29,7 @@ type updateDlg struct {
 	busy      bool
 	installed bool
 	latest    string
+	daemonOK  bool
 }
 
 func (a *App) openUpdateDlg() {
@@ -86,6 +88,9 @@ func (a *App) onUpdateEvent(e *updateEvent) {
 		return
 	}
 	d.msg, d.ok, d.latest = e.msg, e.ok, firstNonEmpty(e.latest, d.latest)
+	if e.daemonOK {
+		d.daemonOK = true
+	}
 	if e.done {
 		d.busy, d.installed = false, e.installed
 	}
@@ -105,10 +110,19 @@ func (a *App) updateRestartDaemon() {
 		if err != nil {
 			ev.msg = err.Error()
 		} else {
-			ev.msg = "Daemon reiniciado. Sal de la TUI y vuelve a abrirla para usar la nueva versión."
+			ev.msg, ev.daemonOK = "Daemon reiniciado. Pulsa T para reabrir la TUI con la versión nueva.", true
 		}
 		_ = a.s.PostEvent(ev)
 	}()
+}
+
+// updateReopen cierra la TUI y la vuelve a ejecutar con el binario nuevo (sin salir del terminal).
+func (a *App) updateReopen() {
+	d := a.upd
+	if d == nil || d.busy || !d.installed {
+		return
+	}
+	a.reexec, a.quit = true, true
 }
 
 func (a *App) closeUpdateDlg() {
@@ -128,6 +142,8 @@ func (a *App) updateKey(e *tcell.EventKey) {
 			a.updateDo()
 		case 'd':
 			a.updateRestartDaemon()
+		case 't':
+			a.updateReopen()
 		case 'c':
 			a.closeUpdateDlg()
 		}
@@ -148,8 +164,12 @@ func (a *App) drawUpdate(c *canvas) {
 		c.strMax(r.x+16, row, w-19, v, st, false)
 		row++
 	}
-	line("Versión actual", version, stDlg)
-	line("Última versión", firstNonEmpty(strings.TrimPrefix(d.latest, "v"), "-"), stDlg)
+	line("En ejecución", version, stDlg)
+	if d.installed {
+		line("Instalada", strings.TrimPrefix(d.latest, "v")+" (reabre la TUI y reinicia el daemon)", sty(cGreen, cLGray).Bold(true))
+	} else {
+		line("Última versión", firstNonEmpty(strings.TrimPrefix(d.latest, "v"), "-"), stDlg)
+	}
 	line("Origen", "github.com/"+updateRepo+" (HTTPS, suma SHA-256 verificada)", dim)
 	msgSt := sty(cRed, cLGray).Bold(true)
 	if d.ok {
@@ -162,11 +182,11 @@ func (a *App) drawUpdate(c *canvas) {
 	}
 	hint := "B: buscar e instalar · Esc: cerrar"
 	if d.installed {
-		hint = "D: reiniciar el daemon · Esc: cerrar"
+		hint = "D: reiniciar el daemon · T: reabrir la TUI · Esc: cerrar"
 	}
 	c.strMax(r.x+3, r.y+h-4, w-6, hint, dim, false)
-	labels := []string{"Buscar e instalar", "Reiniciar daemon", "Cerrar"}
-	acts := []func(){a.updateDo, a.updateRestartDaemon, a.closeUpdateDlg}
+	labels := []string{"Reiniciar daemon", "Reabrir TUI", "Cerrar"}
+	acts := []func(){a.updateRestartDaemon, a.updateReopen, a.closeUpdateDlg}
 	if !d.installed {
 		labels, acts = []string{"Buscar e instalar", "Cerrar"}, []func(){a.updateDo, a.closeUpdateDlg}
 	}

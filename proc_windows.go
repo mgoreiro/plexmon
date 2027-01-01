@@ -6,6 +6,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 )
@@ -31,5 +32,7 @@ func signalTerm(pid int) error {
 }
 
 func detach(c *exec.Cmd) {}
+
+func reexec() error { return errors.New("reinicio no soportado en este sistema") }
 
 func isRoot() bool { return false }

@@ -18,10 +18,6 @@ var (
 	cLBlue, cLGreen, cLCyan, cLRed, cYellow, cWhite    tcell.Color
 )
 
-func sty(fg, bg tcell.Color) tcell.Style {
-	return tcell.StyleDefault.Foreground(fg).Background(bg)
-}
-
 var (
 	stDesktop, stMenu, stMenuHot, stMenuSel, stMenuSelH tcell.Style
 	stText, stLabel, stOK, stWarn, stBad, stDim, stHdr  tcell.Style
@@ -34,7 +30,7 @@ func rebuildStyles() {
 	stMenu = sty(cBlack, cLGray)
 	stMenuHot = sty(cRed, cLGray)
 	stMenuSel = sty(cBlack, cGreen)
-	stMenuSelH = sty(cRed, cGreen)
+	stMenuSelH = sty(cBlack, cGreen).Bold(true).Underline(true) // la tecla rápida se marca sin depender del color
 
 	stText = sty(cWhite, cBlue)
 	stLabel = sty(cLCyan, cBlue)
@@ -47,12 +43,12 @@ func rebuildStyles() {
 	stFrame = sty(cLGray, cBlue)
 	stFrameAct = sty(cWhite, cBlue).Bold(true)
 	stTitleAct = sty(cBlack, cLGray)
-	stGrid = sty(cLBlue, cBlue)
+	stGrid = styRaw(cLBlue, cBlue)
 
 	stDlg = sty(cBlack, cLGray)
 	stBtn = sty(cBlack, cGreen)
 	stBtnSh = sty(cBlack, cLGray)
-	stShadow = sty(cDGray, cBlack)
+	stShadow = styRaw(cDGray, cBlack)
 }
 
 type rect struct{ x, y, w, h int }
@@ -196,7 +192,7 @@ func (c *canvas) shadow(r rect) {
 func (c *canvas) button(x, y int, label string) rect {
 	w := hotLen(label) + 4
 	c.fill(rect{x, y, w, 1}, ' ', stBtn)
-	c.hot(x+2, y, label, stBtn, sty(cYellow, cGreen))
+	c.hot(x+2, y, label, stBtn, stMenuSelH)
 	c.put(x+w, y, '▄', stBtnSh)
 	for i := 1; i <= w; i++ {
 		c.put(x+i, y+1, '▀', stBtnSh)

@@ -210,6 +210,7 @@ func installUpdate(bin []byte, tag, fallbackDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	exe = strings.TrimSuffix(exe, " (deleted)") // Linux, si ya se actualizó una vez en esta sesión
 	if p, e := filepath.EvalSymlinks(exe); e == nil {
 		exe = p
 	}

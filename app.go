@@ -75,6 +75,7 @@ type App struct {
 	flash      string
 	dmn        *daemonDlg
 	upd        *updateDlg
+	reexec     bool // al salir, volver a ejecutar el binario (tras una actualización)
 	sys        SysStats
 	sysHave    bool
 	dmnSt      DaemonStatus
@@ -975,11 +976,11 @@ func (a *App) drawGraph(c *canvas, w *Win) {
 					c.put(px+i, y, '·', stGrid)
 				}
 			case l == t:
-				c.put(px+i, y, eighths[l], sty(cLGreen, cBlue))
+				c.put(px+i, y, eighths[l], styRaw(cLGreen, cBlue))
 			case l == 0:
-				c.put(px+i, y, eighths[t], sty(cYellow, cBlue))
+				c.put(px+i, y, eighths[t], styRaw(cYellow, cBlue))
 			default:
-				c.put(px+i, y, eighths[l], sty(cLGreen, cYellow))
+				c.put(px+i, y, eighths[l], styRaw(cLGreen, cYellow))
 			}
 		}
 	}
