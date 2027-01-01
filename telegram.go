@@ -23,6 +23,7 @@ type TelegramCfg struct {
 	Token   string       `json:"token"`
 	ChatIDs []int64      `json:"chat_ids"`
 	Reports []ReportSpec `json:"reports"`
+	Notify  NotifyCfg    `json:"notify"`
 }
 
 var connectRetry = 15 * time.Second
@@ -48,8 +49,12 @@ type Bot struct {
 	smu         sync.Mutex // protege reports, sched y paused
 	reports     []ReportSpec
 	paused      bool
-	fileReports []ReportSpec // programación de plexmon.json (a la que vuelve «Restablecer»)
-	override    bool         // la programación viene de bot-state.json y no de plexmon.json
+	notify      NotifyCfg // avisos de inicio de reproducción (protegido por smu)
+	fileNotify  NotifyCfg // los de plexmon.json
+	nmu         sync.Mutex
+	seen        map[string]map[string]bool // reproducciones vistas por servicio (protegido por nmu)
+	fileReports []ReportSpec               // programación de plexmon.json (a la que vuelve «Restablecer»)
+	override    bool                       // la programación viene de bot-state.json y no de plexmon.json
 	reload      chan struct{}
 	stateDir    string
 	meta        BotMeta
@@ -136,6 +141,7 @@ func NewBot(tc TelegramCfg, store *Store, order []string) (*Bot, error) {
 	}
 	b := &Bot{token: strings.TrimSpace(tc.Token), api: telegramAPI, chats: map[int64]bool{},
 		store: store, order: order, hc: &http.Client{Timeout: 45 * time.Second}, unauthd: map[int64]time.Time{}, reload: make(chan struct{}, 1), drafts: map[int64]*draft{}}
+	b.notify, b.fileNotify = tc.Notify, tc.Notify
 	for _, id := range tc.ChatIDs {
 		b.chats[id] = true
 	}

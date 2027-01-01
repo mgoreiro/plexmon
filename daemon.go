@@ -95,6 +95,9 @@ func runDaemon(cfg Config, srcs []Source) error {
 		select {
 		case sn := <-ch:
 			n, err := store.Ingest(sn, rec)
+			if bot != nil {
+				bot.Observe(sn)
+			}
 			if sn.Err != lastErr[sn.Svc] { // solo se registran los cambios de estado
 				if sn.Err == "" {
 					log.Printf("%s: conectado", sn.Svc)

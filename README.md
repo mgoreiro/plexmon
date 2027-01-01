@@ -174,6 +174,12 @@ por defecto el propio período: 24 h, 7 d o el intervalo). `charts: true` adjunt
 **Programar desde Telegram:** en ⏰ Programación puedes ➕ añadir un informe con un asistente (diario / semanal / cada N horas →
 hora o día → período que resume → gráficas sí/no → confirmar; la hora, la duración y el período se pueden elegir con botones o escribir),
 📤 enviarlo ahora, 🗑 borrarlo y ⏸ pausar o ▶️ reanudar todos. Los cambios se aplican al instante, sin reiniciar el daemon.
+**Avisos de reproducción (`notify`)** — `{"plex": true, "navidrome": false}`: cuando empieza una reproducción el bot envía a
+los chats autorizados el medio, el cliente (usuario, reproductor, plataforma, IP y si es LAN o WAN) y el ancho de banda
+(bitrate y modo directo/transcodificado). Cada servicio se activa por separado, también desde el menú del bot
+(`🔔 Avisos`). Al arrancar el daemon no se avisa de lo que ya estaba sonando. En Navidrome cada pista nueva cuenta como una
+reproducción, y solo la ve si el cliente informa de «now playing» (`scrobble` con `submission=false`).
+
 Se guardan en `bot-state.json` dentro del directorio de datos (el daemon de Linux no puede escribir en `/etc/plexmon`) y **prevalecen**
 sobre `reports` de plexmon.json mientras exista ese fichero; «↩ Valores del fichero» lo borra y vuelve a plexmon.json.
 El token y los `chat_ids` solo se cambian en plexmon.json (o desde la TUI): por seguridad no se pueden modificar desde el chat.

@@ -77,7 +77,8 @@ func (b *Bot) mainKB() kb {
 	return kb{
 		{{"📊 Resumen", "r"}, {"📡 Ahora", "n"}},
 		{{"📈 Gráficas", "g"}, {"⏰ Programación", "s"}},
-		{{"⚙️ Configuración", "c"}, {"❓ Ayuda", "h"}},
+		{{"🔔 Avisos", "w"}, {"⚙️ Configuración", "c"}},
+		{{"❓ Ayuda", "h"}},
 	}
 }
 
@@ -176,6 +177,10 @@ func (b *Bot) configView(now time.Time) string {
 	if paused {
 		st = "⏸ pausados"
 	}
+	b.smu.Lock()
+	nt := b.notify
+	b.smu.Unlock()
+	fmt.Fprintf(&sb, "• Avisos de reproducción: Plex %s · Navidrome %s\n", onOff(nt.Plex), onOff(nt.Navidrome))
 	fmt.Fprintf(&sb, "• Informes: %d, %s\n", len(rs), st)
 	for i, r := range rs {
 		fmt.Fprintf(&sb, "    %d. %s\n", i+1, html.EscapeString(describeReport(r, sc[i])))
@@ -440,6 +445,14 @@ func (b *Bot) HandleCallback(chat, msgID int64, cbID, data string, now time.Time
 		}
 		b.charts(chat, svcs, w, now)
 		_ = b.sendKB(chat, "¿Algo más?", b.mainKB())
+	case "w": // avisos: w = ver, w:<servicio> = alternar
+		if len(p) > 1 {
+			if err := b.toggleNotify(p[1]); err != nil {
+				b.answer(cbID, "No se pudo guardar: "+err.Error())
+			}
+		}
+		txt, k := b.notifyView()
+		b.show(chat, msgID, txt, k)
 	case "c":
 		b.show(chat, msgID, b.configView(now), kb{{{"⏰ Programación", "s"}}, home})
 	case "s":

@@ -30,6 +30,7 @@ type BotMeta struct {
 type botState struct {
 	Reports *[]ReportSpec `json:"reports,omitempty"`
 	Paused  bool          `json:"paused,omitempty"`
+	Notify  *NotifyCfg    `json:"notify,omitempty"`
 	Updated time.Time     `json:"updated"`
 }
 
@@ -49,6 +50,9 @@ func (b *Bot) LoadState(dir string) {
 	}
 	b.smu.Lock()
 	b.paused = st.Paused
+	if st.Notify != nil {
+		b.notify = *st.Notify
+	}
 	b.smu.Unlock()
 	if st.Reports != nil {
 		if err := b.applyReports(*st.Reports, false); err != nil {
@@ -67,6 +71,10 @@ func (b *Bot) saveState(withReports bool) error {
 	}
 	b.smu.Lock()
 	st := botState{Paused: b.paused, Updated: time.Now()}
+	if b.notify != b.fileNotify {
+		n := b.notify
+		st.Notify = &n
+	}
 	if withReports {
 		r := append([]ReportSpec{}, b.reports...)
 		st.Reports = &r
@@ -152,6 +160,7 @@ func (b *Bot) resetReports(orig []ReportSpec) error {
 	}
 	b.smu.Lock()
 	b.override, b.paused = false, false
+	b.notify = b.fileNotify
 	b.smu.Unlock()
 	return nil
 }

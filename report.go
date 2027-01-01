@@ -207,7 +207,7 @@ func formatNow(order []string, snaps map[string]Snapshot, cur map[string][2]floa
 
 const botHelp = `🤖 <b>Plex Monitor</b>
 
-/menu — menú con botones (informes, configuración, programación)
+/menu — menú con botones (informes, avisos, configuración, programación)
 /resumen [período] — resumen de tráfico (por defecto 24h)
 /ahora — tráfico y reproducciones en curso
 /grafica [servicio] [período] — gráfica por servicio (plex, navidrome o todos)

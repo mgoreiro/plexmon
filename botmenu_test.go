@@ -42,7 +42,7 @@ func TestBotMenuNavigation(t *testing.T) {
 	var mk struct {
 		K [][]struct{ Text, Callback_data string } `json:"inline_keyboard"`
 	}
-	if err := json.Unmarshal([]byte(lastMarkup(f)), &mk); err != nil || len(mk.K) != 3 {
+	if err := json.Unmarshal([]byte(lastMarkup(f)), &mk); err != nil || len(mk.K) != 4 {
 		t.Fatalf("teclado: %v %s", err, lastMarkup(f))
 	}
 	for _, row := range mk.K {
