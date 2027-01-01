@@ -20,7 +20,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
-const version = "0.4.1"
+const version = "0.4.2"
 
 type Config struct {
 	URL        string
