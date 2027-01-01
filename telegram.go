@@ -58,6 +58,7 @@ type Bot struct {
 	reload      chan struct{}
 	stateDir    string
 	meta        BotMeta
+	sys         *SysMonitor // recursos del servidor (lo asigna el daemon)
 	drafts      map[int64]*draft
 }
 
@@ -353,6 +354,8 @@ func (b *Bot) Handle(chat int64, text string, now time.Time) {
 		if w, ok := window(0, 24*time.Hour); ok {
 			reply(b.summaryText(w, now))
 		}
+	case "recursos", "sistema", "resources":
+		reply(b.sysText())
 	case "ahora", "now", "estado":
 		snaps, cur := b.store.Live()
 		reply(formatNow(b.order, snaps, cur))

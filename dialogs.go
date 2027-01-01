@@ -37,6 +37,7 @@ var keyLines = []string{
 	"F2  pausar    F3  refrescar ahora",
 	"F4  daemon    F7  Telegram    F9  Navidrome",
 	"F8  tema      Ctrl-U  buscar actualizaciones",
+	"Ctrl-R        recursos del servidor (CPU, RAM, disco)",
 	"F10 menú",
 	"Alt-X / q     salir",
 }
@@ -49,6 +50,7 @@ const (
 	dlgNaviForm
 	dlgDaemon
 	dlgUpdate
+	dlgSys
 )
 
 func (a *App) openDlg(kind int) {
@@ -131,6 +133,8 @@ func (a *App) drawDialog(c *canvas) {
 		a.drawDaemon(c)
 	case dlgUpdate:
 		a.drawUpdate(c)
+	case dlgSys:
+		a.drawSys(c)
 	default:
 		a.drawAbout(c)
 	}
@@ -231,6 +235,9 @@ func (a *App) dlgKey(e *tcell.EventKey) {
 		return
 	case dlgUpdate:
 		a.updateKey(e)
+		return
+	case dlgSys:
+		a.sysKey(e)
 		return
 	}
 	if a.dlgKind == dlgLicense {

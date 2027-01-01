@@ -126,6 +126,17 @@ El daemon escribe `daemon.json` (sin secretos, legible por todos) en su director
 detallada. Si en Linux el `plexmon.json` del sistema pertenece a root, la TUI guarda en el del usuario y lo avisa
 (el daemon del sistema no lo leerá): ejecuta la TUI con `sudo` para editar el fichero del sistema.
 
+## Recursos del servidor
+
+La ventana *Servidor* muestra una línea «Sistema» con CPU, RAM y disco (más alto, se añaden las líneas del daemon y el
+historial), y `Ventana > Recursos del servidor...` (`Ctrl-R`) abre el detalle con barras, carga media y cada volumen.
+El bot los devuelve con `/recursos` o con el botón `🖥 Recursos` del menú.
+
+- **Linux:** `/proc/stat`, `/proc/meminfo`, `/proc/loadavg` y `statfs`. La RAM es total menos *MemAvailable*.
+- **macOS:** `top`, `vm_stat` y `sysctl`; la memoria usada es activa + cableada + comprimida. En APFS el uso del disco
+  es el del contenedor (los volúmenes comparten espacio).
+- **Disco:** la raíz `/` y, si está en otro volumen, el directorio de datos de plexmon.
+
 ## Actualizaciones desde la TUI
 
 `Ayuda > Buscar actualizaciones...` (o `Ctrl-U`) consulta la última release publicada en GitHub y, si es

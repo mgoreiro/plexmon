@@ -153,3 +153,15 @@ func onOff(v bool) string {
 	}
 	return "no"
 }
+
+// sysText: recursos del servidor para /recursos y el botón del menú.
+func (b *Bot) sysText() string {
+	if b.sys == nil {
+		return "🖥 Recursos del servidor no disponibles."
+	}
+	s, ok := b.sys.Latest()
+	if !ok {
+		s = b.sys.Sample()
+	}
+	return formatSys(s)
+}

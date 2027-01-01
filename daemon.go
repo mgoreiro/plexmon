@@ -79,6 +79,8 @@ func runDaemon(cfg Config, srcs []Source) error {
 	defer infoTick.Stop()
 
 	if bot != nil {
+		bot.sys = NewSysMonitor(diskPaths(dir)...)
+		go bot.sys.Run(15*time.Second, stop, nil)
 		wg.Add(1)
 		go func() { defer wg.Done(); bot.Run(stop) }()
 	} else if tgState != "desactivado" {

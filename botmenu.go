@@ -64,6 +64,7 @@ func (b *Bot) registerCommands() error {
 		{"command": "resumen", "description": "Resumen de tráfico"},
 		{"command": "ahora", "description": "Tráfico en curso"},
 		{"command": "grafica", "description": "Gráficas por servicio"},
+		{"command": "recursos", "description": "CPU, RAM y disco del servidor"},
 		{"command": "id", "description": "Id de este chat"},
 		{"command": "ayuda", "description": "Ayuda"},
 	}
@@ -78,7 +79,7 @@ func (b *Bot) mainKB() kb {
 		{{"📊 Resumen", "r"}, {"📡 Ahora", "n"}},
 		{{"📈 Gráficas", "g"}, {"⏰ Programación", "s"}},
 		{{"🔔 Avisos", "w"}, {"⚙️ Configuración", "c"}},
-		{{"❓ Ayuda", "h"}},
+		{{"🖥 Recursos", "x"}, {"❓ Ayuda", "h"}},
 	}
 }
 
@@ -445,6 +446,8 @@ func (b *Bot) HandleCallback(chat, msgID int64, cbID, data string, now time.Time
 		}
 		b.charts(chat, svcs, w, now)
 		_ = b.sendKB(chat, "¿Algo más?", b.mainKB())
+	case "x":
+		b.show(chat, msgID, b.sysText(), kb{{{"🔄 Actualizar", "x"}}, home})
 	case "w": // avisos: w = ver, w:<servicio> = alternar
 		if len(p) > 1 {
 			if err := b.toggleNotify(p[1]); err != nil {

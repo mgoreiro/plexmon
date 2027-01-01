@@ -211,6 +211,7 @@ const botHelp = `🤖 <b>Plex Monitor</b>
 /resumen [período] — resumen de tráfico (por defecto 24h)
 /ahora — tráfico y reproducciones en curso
 /grafica [servicio] [período] — gráfica por servicio (plex, navidrome o todos)
+/recursos — CPU, RAM y disco del servidor
 /id — muestra el id de este chat
 /ayuda — esta ayuda
 

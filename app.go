@@ -75,6 +75,8 @@ type App struct {
 	flash      string
 	dmn        *daemonDlg
 	upd        *updateDlg
+	sys        SysStats
+	sysHave    bool
 	dmnSt      DaemonStatus
 	dmnHave    bool
 	dmnBusy    bool
@@ -131,6 +133,8 @@ func newApp(s tcell.Screen, cfg Config) *App {
 			{label: "~S~iguiente", key: "F6", act: func() { a.nextWin(1) }},
 			{label: "~A~nterior", key: "S-Tab", act: func() { a.nextWin(-1) }},
 			{label: "A~m~pliar / restaurar", key: "F5", act: func() { a.zoom = !a.zoom }},
+			{sep: true},
+			{label: "~R~ecursos del servidor...", key: "Ctrl-R", act: a.openSysDlg},
 		}},
 		{"~G~ráfica", []menuItem{}},
 		{"~T~ema", nil},
@@ -494,8 +498,11 @@ func (a *App) layout() {
 	if dh >= 26 {
 		topH = 10
 	}
-	if dh >= 34 {
+	if dh >= 30 {
 		topH = 11 // cabe también la línea del daemon
+	}
+	if dh >= 34 {
+		topH = 12 // y el historial
 	}
 	rest := dh - topH
 	connH := max(5, rest*2/5)
@@ -635,17 +642,21 @@ func (a *App) drawServer(c *canvas, w *Win) {
 		tot += a.trs[sv].TotalLan + a.trs[sv].TotalWan
 	}
 	a.kv(c, x, y+6, "Total", fmt.Sprintf("%s en %s", fmtBytes(tot), fmtDur(time.Since(a.started))), stText)
+	if in.h > 7 {
+		txt, st := a.sysSummary()
+		a.kv(c, x, y+7, "Sistema", trunc(txt, in.w-12), st)
+	}
 	if in.h > 8 {
 		txt, st := a.daemonSummary()
 		a.kv(c, x, y+8, "Daemon", trunc(txt, in.w-12), st)
 	}
-	if in.h > 7 {
+	if in.h > 9 {
 		a.hist.Refresh(1)
 		hs := "sin datos (daemon)"
 		if n := a.hist.Minutes(); n > 0 {
 			hs = fmt.Sprintf("%s guardados", fmtSpan(time.Duration(n)*time.Minute))
 		}
-		a.kv(c, x, y+7, "Historial", trunc(hs, in.w-12), stDim)
+		a.kv(c, x, y+9, "Historial", trunc(hs, in.w-12), stDim)
 	}
 }
 
@@ -1117,6 +1128,8 @@ func (a *App) handle(ev tcell.Event) {
 		a.onDaemonEvent(e)
 	case *updateEvent:
 		a.onUpdateEvent(e)
+	case *sysEvent:
+		a.onSysEvent(e)
 	case *naviTestEvent:
 		if a.form != nil {
 			a.form.busy, a.form.ok, a.form.msg = false, e.ok, e.msg
@@ -1190,6 +1203,8 @@ func (a *App) onKey(e *tcell.EventKey) {
 		a.nextWin(1)
 	case tcell.KeyBacktab:
 		a.nextWin(-1)
+	case tcell.KeyCtrlR:
+		a.openSysDlg()
 	case tcell.KeyCtrlU:
 		a.openUpdateDlg()
 	case tcell.KeyF4:
@@ -1482,6 +1497,7 @@ func (a *App) run(srcs []Source) {
 		}
 	}()
 	a.startupChecks()
+	a.startSys(stop)
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	beat()
