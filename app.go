@@ -74,6 +74,7 @@ type App struct {
 	form       *naviForm
 	flash      string
 	dmn        *daemonDlg
+	upd        *updateDlg
 	dmnSt      DaemonStatus
 	dmnHave    bool
 	dmnBusy    bool
@@ -136,6 +137,7 @@ func newApp(s tcell.Screen, cfg Config) *App {
 		{"A~y~uda", []menuItem{
 			{label: "~T~eclas", act: func() { a.openDlg(dlgKeys) }},
 			{label: "~L~icencia", act: func() { a.openDlg(dlgLicense) }},
+			{label: "Buscar ac~t~ualizaciones...", key: "Ctrl-U", act: a.openUpdateDlg},
 			{label: "~A~cerca de...", key: "F1", act: func() { a.openDlg(dlgAbout) }},
 		}},
 	}
@@ -1113,6 +1115,8 @@ func (a *App) handle(ev tcell.Event) {
 		a.onMouse(e)
 	case *daemonEvent:
 		a.onDaemonEvent(e)
+	case *updateEvent:
+		a.onUpdateEvent(e)
 	case *naviTestEvent:
 		if a.form != nil {
 			a.form.busy, a.form.ok, a.form.msg = false, e.ok, e.msg
@@ -1186,6 +1190,8 @@ func (a *App) onKey(e *tcell.EventKey) {
 		a.nextWin(1)
 	case tcell.KeyBacktab:
 		a.nextWin(-1)
+	case tcell.KeyCtrlU:
+		a.openUpdateDlg()
 	case tcell.KeyF4:
 		a.openDaemonDlg()
 	case tcell.KeyF7:

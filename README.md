@@ -126,6 +126,18 @@ El daemon escribe `daemon.json` (sin secretos, legible por todos) en su director
 detallada. Si en Linux el `plexmon.json` del sistema pertenece a root, la TUI guarda en el del usuario y lo avisa
 (el daemon del sistema no lo leerá): ejecuta la TUI con `sudo` para editar el fichero del sistema.
 
+## Actualizaciones desde la TUI
+
+`Ayuda > Buscar actualizaciones...` (o `Ctrl-U`) consulta la última release publicada en GitHub y, si es
+posterior a la instalada, la descarga, comprueba su SHA-256 contra el `SHA256SUMS` de la release y sustituye
+el binario actual. No se envía ningún dato tuyo; solo se descarga de `github.com/mgoreiro/plexmon`.
+
+- Si el binario está en una carpeta sin permiso de escritura (p. ej. `/usr/local/bin`), la copia verificada
+  queda en el directorio de datos y el diálogo muestra el `sudo install ...` exacto para colocarla.
+- Tras instalar, el botón «Reiniciar daemon» reinicia el servicio para que use la versión nueva; la TUI
+  abierta sigue con la antigua hasta que la cierres y la vuelvas a abrir.
+- Nunca se actualiza sola: solo cuando lo pides desde el diálogo.
+
 ## Bot de Telegram (solo en modo daemon)
 
 El daemon puede conectarse a un bot de Telegram para enviarte resúmenes periódicos y responder a comandos.

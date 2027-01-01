@@ -16,7 +16,7 @@ import (
 type rawConn struct {
 	Local, Remote string
 	IP, Port      string
-	Tx, Rx        int64 // bytes (solo Linux con ss -i)
+	Tx, Rx        int64 // bytes (Linux con ss -i; macOS con netstat -b)
 	HasBytes      bool
 }
 
@@ -27,7 +27,7 @@ var (
 
 // listConns devuelve las conexiones TCP establecidas al puerto dado, sin necesitar root.
 //   - Linux: `ss -tin` (incluye contadores de bytes por socket); si falta, netstat.
-//   - macOS: `netstat -an -p tcp`.
+//   - macOS: `netstat -anb -p tcp` (con bytes por socket); si no lo admite, `netstat -an -p tcp`.
 func listConns(port int) ([]rawConn, error) {
 	if runtime.GOOS == "linux" {
 		out, err := exec.Command("ss", "-Htin", "state", "established",
@@ -40,6 +40,11 @@ func listConns(port int) ([]rawConn, error) {
 	var err error
 	switch runtime.GOOS {
 	case "darwin", "freebsd", "openbsd", "netbsd":
+		if runtime.GOOS == "darwin" {
+			if o, e := exec.Command("netstat", "-anb", "-p", "tcp").Output(); e == nil {
+				return parseNetstat(string(o), port, true), nil
+			}
+		}
 		out, err = exec.Command("netstat", "-an", "-p", "tcp").Output()
 	case "windows":
 		out, err = exec.Command("netstat", "-ano", "-p", "TCP").Output()
@@ -84,7 +89,17 @@ func parseNetstat(out string, port int, dot bool) []rawConn {
 			continue
 		}
 		ip, rp := splitAddr(f[st-1], dot)
-		res = append(res, rawConn{Local: f[st-2], Remote: f[st-1], IP: ip, Port: rp})
+		rc := rawConn{Local: f[st-2], Remote: f[st-1], IP: ip, Port: rp}
+		// macOS con -b: tras el estado vienen rxbytes y txbytes (desde el punto de vista de
+		// este host: txbytes es lo enviado al cliente).
+		if len(f) >= st+3 {
+			rx, e1 := strconv.ParseInt(f[st+1], 10, 64)
+			tx, e2 := strconv.ParseInt(f[st+2], 10, 64)
+			if e1 == nil && e2 == nil {
+				rc.Rx, rc.Tx, rc.HasBytes = rx, tx, true
+			}
+		}
+		res = append(res, rc)
 	}
 	return res
 }
