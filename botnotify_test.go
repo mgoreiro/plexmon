@@ -97,3 +97,46 @@ func TestNotifyMenuTogglePersists(t *testing.T) {
 		t.Error("aceptó un servicio desconocido")
 	}
 }
+
+func TestHealthAlerts(t *testing.T) {
+	f := newFakeTG(t)
+	b, _ := testBot(t, f)
+	down := Snapshot{Svc: "plex", Err: "tiempo de espera agotado"}
+	up := Snapshot{Svc: "plex", Online: true}
+
+	b.Observe(down) // un fallo suelto no avisa
+	b.Observe(up)
+	b.Observe(down)
+	b.Observe(down)
+	time.Sleep(100 * time.Millisecond)
+	if strings.Contains(f.all(), "no responde") {
+		t.Fatal("avisó con menos de 3 fallos seguidos")
+	}
+	b.Observe(down) // tercer fallo seguido
+	if !waitText(f, "no responde: tiempo de espera agotado") {
+		t.Fatalf("no avisó de la caída: %s", f.all())
+	}
+	n := strings.Count(f.all(), "no responde")
+	b.Observe(down)
+	b.Observe(down)
+	time.Sleep(100 * time.Millisecond)
+	if strings.Count(f.all(), "no responde") != n {
+		t.Error("repitió el aviso de caída")
+	}
+	b.Observe(up)
+	if !waitText(f, "vuelve a responder") {
+		t.Fatalf("no avisó de la recuperación: %s", f.all())
+	}
+}
+
+func TestHealthIgnoresMissingCredentials(t *testing.T) {
+	f := newFakeTG(t)
+	b, _ := testBot(t, f)
+	for i := 0; i < 6; i++ {
+		b.Observe(Snapshot{Svc: "navidrome", Err: "sin credenciales (NAVIDROME_USER / NAVIDROME_PASSWORD)"})
+	}
+	time.Sleep(100 * time.Millisecond)
+	if strings.Contains(f.all(), "no responde") {
+		t.Error("tomó la falta de credenciales por una caída")
+	}
+}

@@ -53,6 +53,7 @@ type Bot struct {
 	fileNotify  NotifyCfg // los de plexmon.json
 	nmu         sync.Mutex
 	seen        map[string]map[string]bool // reproducciones vistas por servicio (protegido por nmu)
+	health      map[string]*healthState    // estado de cada servicio para los avisos de caída (protegido por nmu)
 	fileReports []ReportSpec               // programación de plexmon.json (a la que vuelve «Restablecer»)
 	override    bool                       // la programación viene de bot-state.json y no de plexmon.json
 	reload      chan struct{}

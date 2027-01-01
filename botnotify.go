@@ -8,6 +8,7 @@ import (
 	"html"
 	"log"
 	"strings"
+	"time"
 )
 
 // NotifyCfg activa, por servicio, el aviso al bot cada vez que empieza una reproducción.
@@ -51,6 +52,7 @@ func sessionKey(s Session) string {
 // anterior. La primera lectura de cada servicio solo sirve de referencia (al arrancar el daemon no
 // se avisa de lo que ya estaba sonando) y una lectura con error no cambia la referencia.
 func (b *Bot) Observe(sn Snapshot) {
+	b.observeHealth(sn)
 	if !sn.Online {
 		return
 	}
@@ -164,4 +166,58 @@ func (b *Bot) sysText() string {
 		s = b.sys.Sample()
 	}
 	return formatSys(s)
+}
+
+// ---- Avisos de caída y recuperación de un servicio ----
+
+// downAfter: lecturas seguidas fallidas para dar un servicio por caído (evita avisar por un fallo suelto).
+const downAfter = 3
+
+type healthState struct {
+	fails int
+	first time.Time // primer fallo de la racha
+	down  bool      // ya se avisó de la caída
+}
+
+// configErr: errores de configuración (no son una caída) que no deben avisar.
+func configErr(msg string) bool { return strings.HasPrefix(msg, "sin credenciales") }
+
+// observeHealth avisa cuando Plex o Navidrome dejan de responder (tras downAfter fallos seguidos) y cuando vuelven.
+func (b *Bot) observeHealth(sn Snapshot) {
+	if sn.Svc == "" {
+		return
+	}
+	now := time.Now()
+	b.nmu.Lock()
+	if b.health == nil {
+		b.health = map[string]*healthState{}
+	}
+	h := b.health[sn.Svc]
+	if h == nil {
+		h = &healthState{}
+		b.health[sn.Svc] = h
+	}
+	var msg string
+	switch {
+	case sn.Online:
+		if h.down {
+			msg = fmt.Sprintf("🟢 <b>%s</b> vuelve a responder (estuvo caído %s).", html.EscapeString(svcLabel[sn.Svc]), fmtSpan(now.Sub(h.first)))
+		}
+		*h = healthState{}
+	case configErr(sn.Err):
+		*h = healthState{}
+	default:
+		if h.fails == 0 {
+			h.first = now
+		}
+		h.fails++
+		if h.fails == downAfter && !h.down {
+			h.down = true
+			msg = fmt.Sprintf("🔴 <b>%s</b> no responde: %s", html.EscapeString(svcLabel[sn.Svc]), html.EscapeString(firstNonEmpty(sn.Err, "sin conexión")))
+		}
+	}
+	b.nmu.Unlock()
+	if msg != "" {
+		go b.broadcast(func(chat int64) error { return b.sendText(chat, msg) })
+	}
 }

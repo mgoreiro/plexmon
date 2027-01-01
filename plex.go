@@ -106,7 +106,7 @@ func NewClient(base, token string) *Client {
 	return &Client{
 		base:  strings.TrimRight(base, "/"),
 		token: token,
-		hc:    &http.Client{Timeout: 5 * time.Second},
+		hc:    &http.Client{Timeout: 10 * time.Second},
 	}
 }
 

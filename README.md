@@ -191,6 +191,10 @@ los chats autorizados el medio, el cliente (usuario, reproductor, plataforma, IP
 (`🔔 Avisos`). Al arrancar el daemon no se avisa de lo que ya estaba sonando. En Navidrome cada pista nueva cuenta como una
 reproducción, y solo la ve si el cliente informa de «now playing» (`scrobble` con `submission=false`).
 
+**Caída de un servicio** — si Plex o Navidrome dejan de responder durante 3 lecturas seguidas, el bot avisa con el motivo
+(`🔴 Plex no responde: ...`) y, cuando vuelven, con el tiempo que estuvieron caídos (`🟢`). Un fallo suelto no avisa, y
+Navidrome sin credenciales no cuenta como caída. Está siempre activo mientras el bot esté configurado.
+
 Se guardan en `bot-state.json` dentro del directorio de datos (el daemon de Linux no puede escribir en `/etc/plexmon`) y **prevalecen**
 sobre `reports` de plexmon.json mientras exista ese fichero; «↩ Valores del fichero» lo borra y vuelve a plexmon.json.
 El token y los `chat_ids` solo se cambian en plexmon.json (o desde la TUI): por seguridad no se pueden modificar desde el chat.

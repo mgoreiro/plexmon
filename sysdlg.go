@@ -40,7 +40,7 @@ func (a *App) startSys(stop <-chan struct{}) {
 		return
 	}
 	mon := NewSysMonitor(diskPaths(dataDirFor(a.cfg.DataDir, false))...)
-	go mon.Run(3*time.Second, stop, post)
+	go mon.Run(10*time.Second, stop, post)
 }
 
 func demoSys(now time.Time) SysStats {
@@ -146,6 +146,6 @@ func (a *App) drawSys(c *canvas) {
 			meter("Disco", d.Pct(), fmtSize(d.Used)+" de "+fmtSize(d.Total)+" "+d.Path)
 		}
 	}
-	c.strMax(r.x+3, r.y+h-4, w-6, "Se actualiza cada 3 s · Esc: cerrar", dim, false)
+	c.strMax(r.x+3, r.y+h-4, w-6, "Se actualiza cada 10 s · Esc: cerrar", dim, false)
 	a.buttons(c, r, r.y+h-3, []string{"Cerrar"}, []func(){a.closeDlg})
 }
