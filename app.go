@@ -77,6 +77,7 @@ type App struct {
 	upd        *updateDlg
 	reexec     bool // al salir, volver a ejecutar el binario (tras una actualización)
 	sys        SysStats
+	sysHist    []SysStats // últimas lecturas (unos 10 min) para la mini-gráfica
 	sysHave    bool
 	dmnSt      DaemonStatus
 	dmnHave    bool

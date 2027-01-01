@@ -78,9 +78,20 @@ func runDaemon(cfg Config, srcs []Source) error {
 	infoTick := time.NewTicker(10 * time.Second)
 	defer infoTick.Stop()
 
+	resRec := NewResRecorder(dir, cfg.Retention)
+	mon := NewSysMonitor(diskPaths(dir)...)
+	go mon.Run(15*time.Second, stop, func(s SysStats) {
+		err := resRec.Add(s)
+		if err != nil {
+			log.Printf("error al escribir el historial de recursos: %v", err)
+		}
+		if bot != nil {
+			bot.HistoryResult(err)
+			bot.ObserveResources(s)
+		}
+	})
 	if bot != nil {
-		bot.sys = NewSysMonitor(diskPaths(dir)...)
-		go bot.sys.Run(15*time.Second, stop, nil)
+		bot.sys = mon
 		wg.Add(1)
 		go func() { defer wg.Done(); bot.Run(stop) }()
 	} else if tgState != "desactivado" {
@@ -111,7 +122,11 @@ func runDaemon(cfg Config, srcs []Source) error {
 			}
 			if err != nil {
 				log.Printf("error al escribir el historial: %v", err)
-			} else if n > 0 {
+			}
+			if bot != nil && (err != nil || n > 0) {
+				bot.HistoryResult(err)
+			}
+			if err == nil && n > 0 {
 				log.Printf("%s: %d minuto(s) guardados", sn.Svc, n)
 			}
 		case <-infoTick.C:
@@ -120,6 +135,7 @@ func runDaemon(cfg Config, srcs []Source) error {
 			log.Printf("señal %v: guardando el minuto en curso y saliendo", s)
 			close(stop)
 			store.Flush(rec)
+			_ = resRec.Flush()
 			waited := make(chan struct{})
 			go func() { wg.Wait(); close(waited) }()
 			select { // getUpdates puede tardar hasta 25 s en volver: no se espera más de 3 s

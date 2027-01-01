@@ -135,7 +135,13 @@ El bot los devuelve con `/recursos` o con el botón `🖥 Recursos` del menú.
 - **Linux:** `/proc/stat`, `/proc/meminfo`, `/proc/loadavg` y `statfs`. La RAM es total menos *MemAvailable*.
 - **macOS:** `top`, `vm_stat` y `sysctl`; la memoria usada es activa + cableada + comprimida. En APFS el uso del disco
   es el del contenedor (los volúmenes comparten espacio).
-- **Disco:** la raíz `/` y, si está en otro volumen, el directorio de datos de plexmon.
+- **Discos:** todas las unidades montadas (internas, externas, USB y de red; sin los sistemas virtuales) más el directorio de
+  datos de plexmon, una vez por volumen. Un montaje de red caído no bloquea el muestreo (3 s de límite por volumen).
+- **Plex y Navidrome:** CPU (100 % = un núcleo) y RAM de sus procesos (`Plex Media Server`, `Plex Transcoder`..., `navidrome`),
+  en el detalle y en el bot. Si el servidor está en otra máquina no aparecen.
+- **Histórico:** el daemon guarda cada minuto la CPU y RAM medias, el disco más lleno y el consumo de Plex/Navidrome en
+  `resources-AAAA-MM-DD.csv` (misma retención que el tráfico). `/recursos 24h` manda el texto y una gráfica del período, y el
+  detalle de la TUI dibuja la evolución de los últimos minutos.
 
 ## Actualizaciones desde la TUI
 
@@ -194,6 +200,14 @@ reproducción, y solo la ve si el cliente informa de «now playing» (`scrobble`
 **Caída de un servicio** — si Plex o Navidrome dejan de responder durante 3 lecturas seguidas, el bot avisa con el motivo
 (`🔴 Plex no responde: ...`) y, cuando vuelven, con el tiempo que estuvieron caídos (`🟢`). Un fallo suelto no avisa, y
 Navidrome sin credenciales no cuenta como caída. Está siempre activo mientras el bot esté configurado.
+
+**Alertas (`alerts`)** — además de las reproducciones y las caídas: `wan_mbps` (tráfico WAN sostenido por encima del límite; 0 o
+ausente lo desactiva), `disk_pct` (volumen por encima de ese % de uso; 90 por defecto, 0 lo desactiva) y `update_check`
+(avisa una vez de cada versión nueva publicada; consulta GitHub una vez al día sin enviar datos; `false` lo desactiva).
+También avisa, una vez, si falla la escritura del historial, y cuando se recupera.
+
+**Exportar** — `/exportar [período]` (o `📤 Exportar` en el menú) envía dos CSV con las fechas en UTC: tráfico por minuto y
+recursos por minuto.
 
 Se guardan en `bot-state.json` dentro del directorio de datos (el daemon de Linux no puede escribir en `/etc/plexmon`) y **prevalecen**
 sobre `reports` de plexmon.json mientras exista ese fichero; «↩ Valores del fichero» lo borra y vuelve a plexmon.json.

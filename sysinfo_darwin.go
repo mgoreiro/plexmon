@@ -21,6 +21,14 @@ func sysOut(timeout time.Duration, name string, args ...string) (string, error) 
 	return string(out), err
 }
 
+func listMounts() []mountPt {
+	out, err := sysOut(5*time.Second, "mount")
+	if err != nil {
+		return nil
+	}
+	return parseMountsDarwin(out)
+}
+
 func collectSys(_ *sysState, paths []string) SysStats {
 	s := SysStats{At: time.Now(), Cores: runtime.NumCPU()}
 	ok := false
@@ -42,6 +50,9 @@ func collectSys(_ *sysState, paths []string) SysStats {
 	}
 	if out, err := sysOut(5*time.Second, "sysctl", "-n", "vm.loadavg"); err == nil {
 		s.Load, s.HaveLoad = parseLoad(out)
+	}
+	if out, err := sysOut(5*time.Second, "ps", "-axo", "pid=,pcpu=,rss=,comm="); err == nil {
+		s.Procs = groupProcs(parsePS(out))
 	}
 	s.Disks = collectDisks(paths)
 	if !ok && len(s.Disks) == 0 {

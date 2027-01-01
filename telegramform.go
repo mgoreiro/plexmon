@@ -106,7 +106,7 @@ func (a *App) tgSave() {
 	if ids == nil {
 		ids = []int64{}
 	}
-	written, note, err := saveSectionCfg(a.cfg.ConfigFile, "telegram", map[string]any{"token": tc.Token, "chat_ids": ids, "reports": reports, "notify": a.cfg.Telegram.Notify})
+	written, note, err := saveSectionCfg(a.cfg.ConfigFile, "telegram", map[string]any{"token": tc.Token, "chat_ids": ids, "reports": reports, "notify": a.cfg.Telegram.Notify, "alerts": a.cfg.Telegram.Alerts})
 	if err != nil {
 		f.msg, f.ok = "No se pudo guardar: "+err.Error(), false
 		return

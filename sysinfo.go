@@ -8,6 +8,7 @@ import (
 	"html"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,7 +35,8 @@ type SysStats struct {
 	MemTotal uint64
 	MemUsed  uint64
 	Disks    []DiskUse
-	Err      string // nada se ha podido leer
+	Procs    []ProcUse // Plex y Navidrome, si se encuentran sus procesos
+	Err      string    // nada se ha podido leer
 }
 
 func (s SysStats) MemPct() float64 { return pct(s.MemUsed, s.MemTotal) }
@@ -63,6 +65,8 @@ func fmtSize(b uint64) string {
 type sysState struct {
 	idle, total uint64
 	have        bool
+	procTicks   map[int]uint64 // ticks de CPU por pid en la lectura anterior (Linux)
+	procAt      time.Time
 }
 
 // SysMonitor muestrea los recursos en segundo plano y guarda la última lectura.
@@ -134,17 +138,32 @@ func diskPaths(dataDir string) []string {
 	return paths
 }
 
-func collectDisks(paths []string) []DiskUse {
+// collectDisks mide todas las unidades montadas más las rutas indicadas (p. ej. el directorio de datos),
+// una sola vez por volumen. La raíz va primero y el resto por ruta.
+func collectDisks(extra []string) []DiskUse {
+	pts := listMounts()
+	for _, p := range extra {
+		pts = append(pts, mountPt{Path: p})
+	}
 	var out []DiskUse
 	seen := map[uint64]bool{}
-	for _, p := range paths {
-		total, used, dev, err := diskUsage(p)
+	for _, m := range pts {
+		if len(out) >= maxDisks {
+			break
+		}
+		total, used, dev, err := diskUsageTimeout(m.Path, 3*time.Second)
 		if err != nil || total == 0 || seen[dev] {
 			continue
 		}
 		seen[dev] = true
-		out = append(out, DiskUse{Path: p, Total: total, Used: used})
+		out = append(out, DiskUse{Path: m.Path, Total: total, Used: used})
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if (out[i].Path == "/") != (out[j].Path == "/") {
+			return out[i].Path == "/"
+		}
+		return out[i].Path < out[j].Path
+	})
 	return out
 }
 
@@ -303,6 +322,9 @@ func formatSys(s SysStats) string {
 	}
 	if s.MemTotal > 0 {
 		fmt.Fprintf(&b, "RAM    <code>%s %4.1f%%</code> · %s de %s\n", bar(s.MemPct(), 10), s.MemPct(), fmtSize(s.MemUsed), fmtSize(s.MemTotal))
+	}
+	for _, p := range s.Procs {
+		fmt.Fprintf(&b, "%-9s CPU %.0f%% · RAM %s (%d proc.)\n", html.EscapeString(p.Name), p.CPU, fmtSize(p.RSS), p.N)
 	}
 	for _, d := range s.Disks {
 		fmt.Fprintf(&b, "Disco  <code>%s %4.1f%%</code> · %s de %s en <code>%s</code>\n", bar(d.Pct(), 10), d.Pct(),

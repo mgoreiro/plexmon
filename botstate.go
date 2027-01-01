@@ -28,10 +28,11 @@ type BotMeta struct {
 // botState es lo que el bot guarda en el directorio de datos (escribible por el daemon, a diferencia de
 // /etc/plexmon): la programación editada desde Telegram prevalece sobre la de plexmon.json.
 type botState struct {
-	Reports *[]ReportSpec `json:"reports,omitempty"`
-	Paused  bool          `json:"paused,omitempty"`
-	Notify  *NotifyCfg    `json:"notify,omitempty"`
-	Updated time.Time     `json:"updated"`
+	Reports  *[]ReportSpec `json:"reports,omitempty"`
+	Paused   bool          `json:"paused,omitempty"`
+	Notify   *NotifyCfg    `json:"notify,omitempty"`
+	Notified string        `json:"notified_version,omitempty"`
+	Updated  time.Time     `json:"updated"`
 }
 
 const maxReports = 20
@@ -53,6 +54,7 @@ func (b *Bot) LoadState(dir string) {
 	if st.Notify != nil {
 		b.notify = *st.Notify
 	}
+	b.notified = st.Notified
 	b.smu.Unlock()
 	if st.Reports != nil {
 		if err := b.applyReports(*st.Reports, false); err != nil {
@@ -70,7 +72,7 @@ func (b *Bot) saveState(withReports bool) error {
 		return nil
 	}
 	b.smu.Lock()
-	st := botState{Paused: b.paused, Updated: time.Now()}
+	st := botState{Paused: b.paused, Updated: time.Now(), Notified: b.notified}
 	if b.notify != b.fileNotify {
 		n := b.notify
 		st.Notify = &n

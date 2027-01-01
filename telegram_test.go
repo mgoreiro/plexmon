@@ -20,6 +20,7 @@ type fakeTG struct {
 	mu       sync.Mutex
 	texts    []string
 	photos   [][]byte
+	docs     map[string]string // nombre → contenido de los documentos enviados
 	markups  []string
 	answers  []string
 	commands string
@@ -46,6 +47,15 @@ func newFakeTG(t *testing.T) *fakeTG {
 			if err == nil {
 				b, _ := io.ReadAll(fh)
 				f.photos = append(f.photos, b)
+			}
+		case "sendDocument":
+			r.ParseMultipartForm(8 << 20)
+			if fh, hd, err := r.FormFile("document"); err == nil {
+				b, _ := io.ReadAll(fh)
+				if f.docs == nil {
+					f.docs = map[string]string{}
+				}
+				f.docs[hd.Filename] = string(b)
 			}
 		case "editMessageText":
 			r.ParseForm()

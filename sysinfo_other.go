@@ -16,6 +16,8 @@ func collectSys(_ *sysState, _ []string) SysStats {
 	return SysStats{At: time.Now(), Cores: runtime.NumCPU(), Err: "recursos no disponibles en este sistema"}
 }
 
+func listMounts() []mountPt { return nil }
+
 func diskUsage(string) (total, used, dev uint64, err error) {
 	return 0, 0, 0, errors.New("no soportado")
 }

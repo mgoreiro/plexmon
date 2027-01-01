@@ -12,7 +12,8 @@
     "token": "",
     "chat_ids": [],
     "reports": [],
-    "notify": { "plex": false, "navidrome": false }
+    "notify": { "plex": false, "navidrome": false },
+    "alerts": { "wan_mbps": 0, "disk_pct": 90, "update_check": true }
   },
   "data_dir": "",
   "retention_days": 365,

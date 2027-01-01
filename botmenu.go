@@ -64,7 +64,8 @@ func (b *Bot) registerCommands() error {
 		{"command": "resumen", "description": "Resumen de tráfico"},
 		{"command": "ahora", "description": "Tráfico en curso"},
 		{"command": "grafica", "description": "Gráficas por servicio"},
-		{"command": "recursos", "description": "CPU, RAM y disco del servidor"},
+		{"command": "recursos", "description": "CPU, RAM, disco y consumo de Plex/Navidrome"},
+		{"command": "exportar", "description": "Exportar el historial a CSV"},
 		{"command": "id", "description": "Id de este chat"},
 		{"command": "ayuda", "description": "Ayuda"},
 	}
@@ -79,7 +80,8 @@ func (b *Bot) mainKB() kb {
 		{{"📊 Resumen", "r"}, {"📡 Ahora", "n"}},
 		{{"📈 Gráficas", "g"}, {"⏰ Programación", "s"}},
 		{{"🔔 Avisos", "w"}, {"⚙️ Configuración", "c"}},
-		{{"🖥 Recursos", "x"}, {"❓ Ayuda", "h"}},
+		{{"🖥 Recursos", "x"}, {"📤 Exportar", "e"}},
+		{{"❓ Ayuda", "h"}},
 	}
 }
 
@@ -182,6 +184,7 @@ func (b *Bot) configView(now time.Time) string {
 	nt := b.notify
 	b.smu.Unlock()
 	fmt.Fprintf(&sb, "• Avisos de reproducción: Plex %s · Navidrome %s\n", onOff(nt.Plex), onOff(nt.Navidrome))
+	fmt.Fprintf(&sb, "• Alertas: %s\n", b.alertsSummary())
 	fmt.Fprintf(&sb, "• Informes: %d, %s\n", len(rs), st)
 	for i, r := range rs {
 		fmt.Fprintf(&sb, "    %d. %s\n", i+1, html.EscapeString(describeReport(r, sc[i])))
@@ -446,8 +449,24 @@ func (b *Bot) HandleCallback(chat, msgID int64, cbID, data string, now time.Time
 		}
 		b.charts(chat, svcs, w, now)
 		_ = b.sendKB(chat, "¿Algo más?", b.mainKB())
-	case "x":
-		b.show(chat, msgID, b.sysText(), kb{{{"🔄 Actualizar", "x"}}, home})
+	case "x": // recursos: x = ver, x:<período> = gráfica
+		if len(p) > 1 {
+			if w, err := parseWindow(p[1], now); err == nil {
+				b.resChart(chat, w, now)
+				_ = b.sendKB(chat, "¿Algo más?", b.mainKB())
+			}
+			return
+		}
+		b.show(chat, msgID, b.sysText(), kb{{{"📈 1h", "x:1h"}, {"📈 6h", "x:6h"}, {"📈 24h", "x:24h"}, {"📈 7d", "x:7d"}}, {{"🔄 Actualizar", "x"}}, home})
+	case "e": // exportar: e = elegir período, e:<período> = enviar
+		if len(p) == 1 {
+			b.show(chat, msgID, "📤 <b>Exportar historial</b> (CSV de tráfico y de recursos)\n¿De qué período?", kb{{{"24h", "e:24h"}, {"7d", "e:7d"}, {"30d", "e:30d"}}, home})
+			return
+		}
+		if w, err := parseWindow(p[1], now); err == nil {
+			b.exportTo(chat, w, now)
+			_ = b.sendKB(chat, "¿Algo más?", b.mainKB())
+		}
 	case "w": // avisos: w = ver, w:<servicio> = alternar
 		if len(p) > 1 {
 			if err := b.toggleNotify(p[1]); err != nil {

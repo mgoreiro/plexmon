@@ -53,6 +53,7 @@ func sessionKey(s Session) string {
 // se avisa de lo que ya estaba sonando) y una lectura con error no cambia la referencia.
 func (b *Bot) Observe(sn Snapshot) {
 	b.observeHealth(sn)
+	b.checkWAN()
 	if !sn.Online {
 		return
 	}

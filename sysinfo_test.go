@@ -140,3 +140,79 @@ func TestCollectSysRealHost(t *testing.T) {
 		t.Errorf("sin datos y sin error: %+v", s)
 	}
 }
+
+func TestParseMountsLinux(t *testing.T) {
+	in := `sysfs /sys sysfs rw 0 0
+/dev/sda2 / ext4 rw 0 0
+tmpfs /run tmpfs rw 0 0
+/dev/sdb1 /mnt/Disco\040Externo exfat rw 0 0
+nas:/export /mnt/nas nfs4 rw 0 0
+overlay /var/lib/docker/overlay2/x/merged overlay rw 0 0
+/dev/loop3 /snap/core/1 squashfs ro 0 0
+/dev/sda1 /boot/efi vfat rw 0 0
+`
+	got := parseMountsLinux(in)
+	var paths []string
+	for _, m := range got {
+		paths = append(paths, m.Path)
+	}
+	want := []string{"/", "/mnt/Disco Externo", "/mnt/nas"}
+	if strings.Join(paths, "|") != strings.Join(want, "|") {
+		t.Errorf("montajes = %q, quiero %q", paths, want)
+	}
+}
+
+func TestParseMountsDarwin(t *testing.T) {
+	in := `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
+devfs on /dev (devfs, local, nobrowse)
+/dev/disk3s6 on /System/Volumes/VM (apfs, local, noexec, journaled, noatime, nobrowse)
+/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse)
+/dev/disk4s2 on /Volumes/Copias TM (hfs, local, journaled)
+/dev/disk5s1 on /Volumes/USB (exfat, local, nodev, nosuid, noowners)
+//user@nas._smb._tcp.local/Media on /Volumes/Media (smbfs, nodev, nosuid, mounted by user)
+map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)
+`
+	var paths []string
+	for _, m := range parseMountsDarwin(in) {
+		paths = append(paths, m.Path)
+	}
+	want := []string{"/", "/Volumes/Copias TM", "/Volumes/USB", "/Volumes/Media"}
+	if strings.Join(paths, "|") != strings.Join(want, "|") {
+		t.Errorf("montajes = %q, quiero %q", paths, want)
+	}
+}
+
+func TestProcGroups(t *testing.T) {
+	ps := `  101   2.5  204800 /Applications/Plex Media Server.app/Contents/MacOS/Plex Media Server
+  102  80.0  102400 /Applications/Plex Media Server.app/Contents/Resources/Plex Transcoder
+  103   1.0    5120 /usr/local/bin/plexmon
+  104   0.3   51200 /usr/local/bin/navidrome
+  105   9.9    1024 /usr/bin/other
+`
+	got := groupProcs(parsePS(ps))
+	if len(got) != 2 || got[0].Name != "Navidrome" || got[1].Name != "Plex" {
+		t.Fatalf("grupos: %+v", got)
+	}
+	p := got[1]
+	if p.N != 2 || p.CPU != 82.5 || p.RSS != (204800+102400)*1024 {
+		t.Errorf("Plex: %+v", p)
+	}
+}
+
+func TestParseProcPIDStat(t *testing.T) {
+	line := "4242 (Plex Media Serv) S 1 4242 4242 0 -1 4194560 100 0 0 0 1500 500 0 0 20 0 30 0 100 1000000 25000 18446744073709551615"
+	comm, ticks, rss, ok := parseProcPIDStat(line)
+	if !ok || comm != "Plex Media Serv" || ticks != 2000 || rss != 25000 {
+		t.Errorf("comm=%q ticks=%d rss=%d ok=%v", comm, ticks, rss, ok)
+	}
+	if procGroup(comm) != "Plex" {
+		t.Error("el nombre truncado de Linux debe reconocerse como Plex")
+	}
+	if _, _, _, ok := parseProcPIDStat("basura"); ok {
+		t.Error("aceptó basura")
+	}
+	// nombre con paréntesis
+	if c, _, _, ok := parseProcPIDStat("7 (a (b) c) S 1 1 1 0 -1 0 0 0 0 0 1 1 0 0 20 0 1 0 1 1 1 1"); !ok || c != "a (b) c" {
+		t.Errorf("nombre con paréntesis: %q %v", c, ok)
+	}
+}

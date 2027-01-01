@@ -19,7 +19,30 @@ type sysEvent struct {
 
 func (e *sysEvent) When() time.Time { return e.t }
 
-func (a *App) onSysEvent(e *sysEvent) { a.sys, a.sysHave = e.s, true }
+func (a *App) onSysEvent(e *sysEvent) {
+	a.sys, a.sysHave = e.s, true
+	if e.s.Err == "" {
+		a.sysHist = append(a.sysHist, e.s)
+		if len(a.sysHist) > 60 {
+			a.sysHist = a.sysHist[len(a.sysHist)-60:]
+		}
+	}
+}
+
+// spark dibuja una serie 0-100 con bloques de ocho niveles.
+func spark(vals []float64, w int) string {
+	const lv = "▁▂▃▄▅▆▇█"
+	rs := []rune(lv)
+	if len(vals) > w {
+		vals = vals[len(vals)-w:]
+	}
+	out := make([]rune, 0, len(vals))
+	for _, v := range vals {
+		i := int(math.Max(0, math.Min(100, v))/100*float64(len(rs)-1) + 0.5)
+		out = append(out, rs[i])
+	}
+	return string(out)
+}
 
 // startSys arranca el muestreo de recursos (datos sintéticos en modo demo).
 func (a *App) startSys(stop <-chan struct{}) {
@@ -109,7 +132,11 @@ func (a *App) sysKey(e *tcell.EventKey) {
 }
 
 func (a *App) drawSys(c *canvas) {
-	w, h := min(70, a.W-2), 14
+	nd := 0
+	if a.sysHave {
+		nd = min(len(a.sys.Disks), 8) + len(a.sys.Procs)
+	}
+	w, h := min(70, a.W-2), min(a.H-2, 15+max(1, nd))
 	r := a.dialogBox(c, w, h, "Recursos del servidor")
 	dim := sty(cDGray, cLGray)
 	row := r.y + 2
@@ -139,12 +166,27 @@ func (a *App) drawSys(c *canvas) {
 		if s.MemTotal > 0 {
 			meter("RAM", s.MemPct(), fmtSize(s.MemUsed)+" de "+fmtSize(s.MemTotal))
 		}
+		for _, p := range s.Procs {
+			c.str(r.x+3, row, p.Name, stDlg)
+			c.strMax(r.x+11, row, w-14, fmt.Sprintf("CPU %.0f%% (100%% = un núcleo) · RAM %s · %d proc.", p.CPU, fmtSize(p.RSS), p.N), stDlg, false)
+			row++
+		}
 		for i, d := range s.Disks {
-			if i >= 3 {
+			if i >= 8 {
 				break
 			}
 			meter("Disco", d.Pct(), fmtSize(d.Used)+" de "+fmtSize(d.Total)+" "+d.Path)
 		}
+	}
+	if len(a.sysHist) > 1 && h >= 17 {
+		var cpu, mem []float64
+		for _, s := range a.sysHist {
+			cpu, mem = append(cpu, s.CPU), append(mem, s.MemPct())
+		}
+		c.str(r.x+3, r.y+h-7, "CPU", dim)
+		c.strMax(r.x+11, r.y+h-7, w-14, spark(cpu, w-14), stOK, false)
+		c.str(r.x+3, r.y+h-6, "RAM", dim)
+		c.strMax(r.x+11, r.y+h-6, w-14, spark(mem, w-14), stOK, false)
 	}
 	c.strMax(r.x+3, r.y+h-4, w-6, "Se actualiza cada 10 s · Esc: cerrar", dim, false)
 	a.buttons(c, r, r.y+h-3, []string{"Cerrar"}, []func(){a.closeDlg})

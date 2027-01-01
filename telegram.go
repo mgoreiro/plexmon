@@ -24,6 +24,7 @@ type TelegramCfg struct {
 	ChatIDs []int64      `json:"chat_ids"`
 	Reports []ReportSpec `json:"reports"`
 	Notify  NotifyCfg    `json:"notify"`
+	Alerts  AlertsCfg    `json:"alerts"`
 }
 
 var connectRetry = 15 * time.Second
@@ -54,8 +55,15 @@ type Bot struct {
 	nmu         sync.Mutex
 	seen        map[string]map[string]bool // reproducciones vistas por servicio (protegido por nmu)
 	health      map[string]*healthState    // estado de cada servicio para los avisos de caída (protegido por nmu)
-	fileReports []ReportSpec               // programación de plexmon.json (a la que vuelve «Restablecer»)
-	override    bool                       // la programación viene de bot-state.json y no de plexmon.json
+	alerts      AlertsCfg
+	diskHigh    map[string]bool // volúmenes ya avisados como llenos (nmu)
+	wanAt       time.Time       // última comprobación de WAN (nmu)
+	wanHits     int
+	wanHigh     bool
+	histBad     bool         // ya se avisó de un fallo del historial (nmu)
+	notified    string       // última versión nueva de la que se avisó (smu)
+	fileReports []ReportSpec // programación de plexmon.json (a la que vuelve «Restablecer»)
+	override    bool         // la programación viene de bot-state.json y no de plexmon.json
 	reload      chan struct{}
 	stateDir    string
 	meta        BotMeta
@@ -143,7 +151,7 @@ func NewBot(tc TelegramCfg, store *Store, order []string) (*Bot, error) {
 	}
 	b := &Bot{token: strings.TrimSpace(tc.Token), api: telegramAPI, chats: map[int64]bool{},
 		store: store, order: order, hc: &http.Client{Timeout: 45 * time.Second}, unauthd: map[int64]time.Time{}, reload: make(chan struct{}, 1), drafts: map[int64]*draft{}}
-	b.notify, b.fileNotify = tc.Notify, tc.Notify
+	b.notify, b.fileNotify, b.alerts = tc.Notify, tc.Notify, tc.Alerts
 	for _, id := range tc.ChatIDs {
 		b.chats[id] = true
 	}
@@ -357,6 +365,15 @@ func (b *Bot) Handle(chat int64, text string, now time.Time) {
 		}
 	case "recursos", "sistema", "resources":
 		reply(b.sysText())
+		if len(args) > 0 {
+			if w, ok := window(0, 0); ok {
+				b.resChart(chat, w, now)
+			}
+		}
+	case "exportar", "export":
+		if w, ok := window(0, 24*time.Hour); ok {
+			b.exportTo(chat, w, now)
+		}
 	case "ahora", "now", "estado":
 		snaps, cur := b.store.Live()
 		reply(formatNow(b.order, snaps, cur))
@@ -427,6 +444,7 @@ type tgUpdate struct {
 // Run arranca el sondeo de comandos y el planificador; vuelve cuando se cierra stop.
 func (b *Bot) Run(stop <-chan struct{}) {
 	go b.connect(stop)
+	go b.updateLoop(stop)
 	if len(b.chats) == 0 {
 		log.Printf("AVISO: telegram sin chat_ids: el bot solo responderá a /id; añada su id a plexmon.json")
 	}
